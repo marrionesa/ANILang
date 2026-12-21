@@ -46,7 +46,14 @@ for relative in routes:
     end = shell.index('</article>', start) + len('</article>')
     main_start = fragment.find('<main>')
     main_end = fragment.rfind('</main>') + len('</main>')
-    article = fragment[main_start + len('<main>'):main_end - len('</main>')] if main_start >= 0 else fragment
+    if main_start >= 0:
+        article = fragment[main_start + len('<main>'):main_end - len('</main>')]
+    else:
+        article_start = fragment.find('<article class="article">')
+        article_end = fragment.find('</article>', article_start)
+        if article_start < 0 or article_end < 0:
+            raise RuntimeError(f"Cannot extract article content for {route}")
+        article = fragment[article_start + len('<article class="article">'):article_end]
     page = shell[:start] + '<article class="article">' + article + '</article>' + shell[end:]
     if base_path:
         page = re.sub(r'(\b(?:href|src|action)=["\'])/(?!/)', rf'\1{base_path}/', page)
