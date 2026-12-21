@@ -13,6 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.98.1
       - name: Install PHP oracle
         run: sudo apt-get update && sudo apt-get install -y php-cli
       - name: Build CLI
