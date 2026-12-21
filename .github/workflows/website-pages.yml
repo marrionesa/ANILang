@@ -28,6 +28,8 @@ jobs:
           toolchain: 1.98.1
 
       - name: Export static website with Anilang
+        env:
+          WEBSITE_BASE_PATH: /ANILang
         run: ./scripts/export-website-static.sh
 
       - name: Configure GitHub Pages

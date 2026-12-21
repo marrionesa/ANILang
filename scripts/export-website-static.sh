@@ -16,11 +16,13 @@ mkdir -p "$DIST"
 for _ in {1..30}; do curl -fsS "http://127.0.0.1:$PORT/" >/dev/null 2>&1 && break; sleep .1; done
 
 python3 - "$ROOT" "$DIST" "$PORT" <<'PY'
-import pathlib, shutil, subprocess, sys
+import os
+import pathlib, re, shutil, subprocess, sys
 
 root = pathlib.Path(sys.argv[1])
 dist = pathlib.Path(sys.argv[2])
 port = sys.argv[3]
+base_path = os.environ.get("WEBSITE_BASE_PATH", "").rstrip("/")
 public = root / "website" / "public"
 dist = pathlib.Path(dist)
 for source in public.rglob("*"):
@@ -46,6 +48,9 @@ for relative in routes:
     main_end = fragment.rfind('</main>') + len('</main>')
     article = fragment[main_start + len('<main>'):main_end - len('</main>')] if main_start >= 0 else fragment
     page = shell[:start] + '<article class="article">' + article + '</article>' + shell[end:]
+    if base_path:
+        page = re.sub(r'(\b(?:href|src|action)=["\'])/(?!/)', rf'\1{base_path}/', page)
+        page = page.replace('url(/assets/', f'url({base_path}/assets/')
     target = dist / relative
     target = target.with_suffix('.html')
     target.parent.mkdir(parents=True, exist_ok=True)
