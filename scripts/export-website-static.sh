@@ -58,6 +58,9 @@ for relative in routes:
     if base_path:
         page = re.sub(r'(\b(?:href|src|action)=["\'])/(?!/)', rf'\1{base_path}/', page)
         page = page.replace('url(/assets/', f'url({base_path}/assets/')
+    page = re.sub(r"(href=[\"'][^\"']+)\.php([\"'])", r'\1.html\2', page)
+    page = page.replace('href="/ANILang/examples/"', 'href="/ANILang/examples/index.html"')
+    page = page.replace('href="/examples/"', 'href="/examples/index.html"')
     target = dist / relative
     target = target.with_suffix('.html')
     target.parent.mkdir(parents=True, exist_ok=True)
