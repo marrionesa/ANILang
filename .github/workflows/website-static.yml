@@ -1,0 +1,22 @@
+name: Static website build
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Export static website
+        run: ./scripts/export-website-static.sh
+      - name: Upload preview artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anilang-website-static
+          path: website/dist

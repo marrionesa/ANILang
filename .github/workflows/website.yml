@@ -1,0 +1,28 @@
+name: Website validation
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  website:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Anilang
+        run: cargo build --release -p anilang-cli
+      - name: Check website sources
+        run: ./target/release/anilang check website/public/index.php
+      - name: HTTP smoke tests
+        run: |
+          bash website/tests/http-smoke.sh
+          bash website/tests/static-assets.sh
+          bash website/tests/routing.sh
+          bash website/tests/security.sh
+      - name: Full local suite
+        run: ANILANG_BIN="$PWD/target/release/anilang" ./scripts/anilang-suite.sh --all

@@ -1,0 +1,27 @@
+/target
+
+# Private planning and local-only material
+MIS_NOTAS.md
+doc_PRIVADO.md
+
+# Local secrets and runtime output
+.env
+.env.*
+!.env.example
+*.log
+coverage/
+
+# Generated website/build output
+website/dist/
+website/.cache/
+
+# Editor and operating-system metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local release outputs (the source scripts are public; artifacts stay under target)
+*.deb
+*.tar.gz
+*.zip

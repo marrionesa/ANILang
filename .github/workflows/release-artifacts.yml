@@ -1,0 +1,62 @@
+name: Release artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version
+        required: true
+        default: 0.1.0
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            name: linux-x86_64
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            name: windows-x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build native CLI
+        run: cargo build --release -p anilang-cli --target ${{ matrix.target }}
+      - name: Package Linux artifact
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/anilang dist/anilang
+          tar -C dist -czf anilang-${{ inputs.version }}-${{ matrix.name }}.tar.gz anilang
+          sha256sum anilang-${{ inputs.version }}-${{ matrix.name }}.tar.gz > anilang-${{ inputs.version }}-${{ matrix.name }}.sha256
+      - name: Package Windows artifact
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/${{ matrix.target }}/release/anilang.exe dist/anilang.exe
+          Compress-Archive -Path dist/anilang.exe -DestinationPath anilang-${{ inputs.version }}-${{ matrix.name }}.zip
+          (Get-FileHash anilang-${{ inputs.version }}-${{ matrix.name }}.zip -Algorithm SHA256).Hash.ToLower() + "  anilang-${{ inputs.version }}-${{ matrix.name }}.zip" | Out-File -Encoding ascii anilang-${{ inputs.version }}-${{ matrix.name }}.sha256
+      - name: Verify Linux binary
+        if: runner.os == 'Linux'
+        run: target/${{ matrix.target }}/release/anilang --version
+      - name: Verify Windows binary
+        if: runner.os == 'Windows'
+        run: target/${{ matrix.target }}/release/anilang.exe --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anilang-${{ inputs.version }}-${{ matrix.name }}
+          path: |
+            anilang-*.tar.gz
+            anilang-*.zip
+            anilang-*.sha256

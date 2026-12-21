@@ -1,0 +1,28 @@
+[package]
+name="anilang-server"
+version.workspace=true
+edition.workspace=true
+authors.workspace=true
+description.workspace=true
+categories.workspace=true
+keywords.workspace=true
+readme.workspace=true
+documentation.workspace=true
+homepage.workspace=true
+repository.workspace=true
+license.workspace=true
+
+[dependencies]
+anilang-engine.workspace=true
+anilang-value.workspace=true
+tokio = { version = "1", features = ["net", "rt", "macros", "sync"] }
+hyper = { version = "1", features = ["http1", "server"] }
+http-body-util = "0.1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+
+[dev-dependencies]
+criterion = { version = "0.5", features = ["html_reports"] }
+
+[[bench]]
+name = "http"
+harness = false

@@ -1,0 +1,9 @@
+name: Feature request
+description: Propose a feature consistent with the public roadmap.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and proposed behavior
+    validations:
+      required: true

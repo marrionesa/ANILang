@@ -1,0 +1,23 @@
+[package]
+name="anilang-cli"
+version.workspace=true
+edition.workspace=true
+authors.workspace=true
+description.workspace=true
+categories.workspace=true
+keywords.workspace=true
+readme.workspace=true
+documentation.workspace=true
+homepage.workspace=true
+repository.workspace=true
+license.workspace=true
+[[bin]]
+name="anilang"
+path="src/main.rs"
+[dependencies]
+anilang-compiler.workspace=true
+anilang-engine.workspace=true
+anilang-server.workspace=true
+anilang-syntax.workspace=true
+anilang-package.workspace=true
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "time"] }

@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["crates/anilang-syntax", "crates/anilang-value", "crates/anilang-memory", "crates/anilang-stdlib", "crates/anilang-streams", "crates/anilang-bytecode", "crates/anilang-compiler", "crates/anilang-vm", "crates/anilang-engine", "crates/anilang-server", "crates/anilang-cli", "crates/anilang-package", "crates/anilang-php-compat"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Mario Ramos <marrionesa>"]
+description = "Anilang native language and runtime ecosystem components."
+license = "Apache-2.0"
+repository = "https://github.com/marrionesa/anilang"
+homepage = "https://github.com/marrionesa/anilang"
+documentation = "https://docs.rs/anilang-cli"
+readme = "README.md"
+keywords = ["programming-language", "runtime", "php", "compiler"]
+categories = ["compilers", "command-line-utilities", "web-programming"]
+
+[workspace.dependencies]
+anilang-syntax = { path = "crates/anilang-syntax", version = "0.1.0" }
+anilang-value = { path = "crates/anilang-value", version = "0.1.0" }
+anilang-memory = { path = "crates/anilang-memory", version = "0.1.0" }
+anilang-stdlib = { path = "crates/anilang-stdlib", version = "0.1.0" }
+anilang-streams = { path = "crates/anilang-streams", version = "0.1.0" }
+anilang-bytecode = { path = "crates/anilang-bytecode", version = "0.1.0" }
+anilang-compiler = { path = "crates/anilang-compiler", version = "0.1.0" }
+anilang-vm = { path = "crates/anilang-vm", version = "0.1.0" }
+anilang-engine = { path = "crates/anilang-engine", version = "0.1.0" }
+anilang-server = { path = "crates/anilang-server", version = "0.1.0" }
+anilang-package = { path = "crates/anilang-package", version = "0.1.0" }
+anilang-php-compat = { path = "crates/anilang-php-compat", version = "0.1.0" }
+tokio = "1"
+hyper = "1"
+http-body-util = "0.1"
+hyper-util = "0.1"
+sha2 = "0.10"
