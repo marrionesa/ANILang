@@ -18,7 +18,7 @@ jobs:
       - name: Export static website
         run: ./scripts/export-website-static.sh
       - name: Upload preview artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: anilang-website-static
           path: website/dist
