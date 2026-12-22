@@ -123,6 +123,7 @@
 /* Compact recent-project actions: trash icon only; start glyph stays green. */
 .projects-view .project-actions .delete{min-width:30px;width:30px;padding:4px 7px;color:#a63636}
 .projects-view .project-actions .pin{min-width:30px;width:30px;padding:4px;color:#597286}
+.projects-view .project-actions .pin.active{color:#4d5fb8;border-color:#777ec9;background:#eef0ff}
 .projects-view .project-actions .delete .ico{margin-right:0}
 .projects-view .ico.play::before{color:#4cc576!important}
 .projects-view .view-heading .primary-action{min-width:150px;width:150px;height:30px;border-radius:4px;font-size:12px!important;font-weight:500;white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:4px;background:#e6ebf0!important;color:#24313b!important;box-shadow:0 1px 1px #52627022!important}

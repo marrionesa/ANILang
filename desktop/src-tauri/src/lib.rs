@@ -20,6 +20,8 @@ struct BinaryInfo {
     path: String,
     version: String,
     source: String,
+    compatible: bool,
+    compatibility_message: String,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -31,6 +33,25 @@ struct ExampleResult {
 }
 
 const ALLOWED_CLI_OPERATIONS: [&str; 4] = ["run", "check", "compile", "test"];
+
+fn cli_compatibility(version: &str) -> (bool, String) {
+    let normalized = version.to_ascii_lowercase();
+    let has_identity = normalized.contains("anilang");
+    let has_semver = normalized.split_whitespace().any(|token| {
+        let token = token.trim_matches(|character: char| !character.is_ascii_digit() && character != '.');
+        let mut parts = token.split('.');
+        parts.next().is_some_and(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+            && parts.next().is_some_and(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+            && parts.next().is_some_and(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+    });
+    if has_identity && has_semver {
+        (true, "CLI compatible".into())
+    } else if !has_identity {
+        (false, "El binario no identifica ANILang en --version".into())
+    } else {
+        (false, "El binario no devuelve una versión semántica válida".into())
+    }
+}
 
 #[tauri::command]
 fn server_logs(state: tauri::State<'_, AppState>, clear: bool) -> Vec<anilang_desktop::LogEntry> {
@@ -180,10 +201,13 @@ fn detect_anilang() -> Result<BinaryInfo, String> {
                 } else {
                     "local build"
                 };
+                let (compatible, compatibility_message) = cli_compatibility(&version);
                 return Ok(BinaryInfo {
                     path: candidate.display().to_string(),
                     version,
                     source: source.into(),
+                    compatible,
+                    compatibility_message,
                 });
             }
         }
@@ -419,7 +443,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{native_command_error, run_cli_operation, run_native_example};
+    use super::{cli_compatibility, native_command_error, run_cli_operation, run_native_example};
     use std::{io::{Error, ErrorKind}, path::Path};
 
     #[test]
@@ -475,5 +499,41 @@ mod tests {
             error,
             "El binario ANILang no tiene permisos de ejecución: /tmp/anilang-noexec"
         );
+    }
+
+    #[test]
+    fn cli_version_is_compatible_when_identity_and_semver_are_present() {
+        let result = cli_compatibility("Anilang 0.1.0");
+        assert_eq!(result, (true, "CLI compatible".into()));
+    }
+
+    #[test]
+    fn cli_version_rejects_another_program() {
+        let (compatible, message) = cli_compatibility("PHP 8.4.0");
+        assert!(!compatible);
+        assert!(message.contains("no identifica ANILang"));
+    }
+
+    #[test]
+    fn cli_version_rejects_missing_semver() {
+        let (compatible, message) = cli_compatibility("Anilang development build");
+        assert!(!compatible);
+        assert!(message.contains("versión semántica"));
+    }
+
+    #[test]
+    fn real_cli_executes_a_checked_and_run_example_when_available() {
+        if super::detect_anilang().is_err() {
+            eprintln!("Skipping real CLI integration test: anilang is not installed");
+            return;
+        }
+
+        let checked = run_native_example("check", "hello.php")
+            .expect("the detected native CLI must execute check");
+        assert!(checked.success, "check failed: {}", checked.output);
+
+        let executed = run_native_example("run", "hello.php")
+            .expect("the detected native CLI must execute run");
+        assert!(executed.success, "run failed: {}", executed.output);
     }
 }

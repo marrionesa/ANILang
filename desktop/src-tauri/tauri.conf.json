@@ -5,5 +5,24 @@
   "identifier": "org.anilang.desktop",
   "build": { "beforeDevCommand": "npm run dev", "devUrl": "http://localhost:1420", "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
   "app": { "windows": [{ "title": "ANILang Control Center", "width": 850, "height": 640, "minWidth": 850, "minHeight": 520, "decorations": false, "transparent": false, "shadow": true }], "security": { "csp": null } },
-  "bundle": { "active": true, "targets": "all", "category": "DeveloperTool", "shortDescription": "Native ANILang runtime control center" }
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "DeveloperTool",
+    "publisher": "ANILang Project",
+    "copyright": "© 2026 Mario Ramos · ANILang Project",
+    "shortDescription": "Native ANILang runtime control center",
+    "longDescription": "ANILang Control Center manages the native ANILang compiler, VM and local HTTP server from a desktop application.",
+    "homepage": "https://marrionesa.github.io/ANILang/",
+    "license": "Apache-2.0",
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/256x256.png",
+      "icons/512x512.png",
+      "icons/icon.ico"
+    ]
+  }
 }

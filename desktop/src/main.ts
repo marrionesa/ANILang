@@ -2,6 +2,7 @@ import { last, recent, remember, togglePinned, type Project } from "./recent";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./style.css";
+const DESKTOP_VERSION = "0.1.0";
 type State = {
   status: "stopped" | "starting" | "running" | "stopping" | "failed";
   address: string;
@@ -9,7 +10,7 @@ type State = {
   message: string;
   uptime_seconds: number | null;
 };
-type BinaryInfo = { path: string; version: string; source: string };
+type BinaryInfo = { path: string; version: string; source: string; compatible: boolean; compatibility_message: string };
 type ExampleResult = { output: string; exit_code: number | null; duration_ms: number; success: boolean };
 type Tab = "dashboard" | "projects" | "templates" | "examples" | "logs" | "settings" | "about";
 const app = document.querySelector<HTMLDivElement>("#app")!;
@@ -86,7 +87,7 @@ function wireProjects(s: State) {
         <button data-project="run"><i class="ico play"></i>Ejecutar</button>
         <button data-project="terminal"><i class="ico terminal"></i>Abrir terminal</button>
         <button data-project="check" title="Comprobar sintaxis"><i class="ico check"></i>Check</button>
-        <button data-project="pin" class="pin" title="Fijar proyecto" aria-label="Fijar proyecto"><i class="ico pin"></i></button>
+        <button data-project="pin" class="pin ${item.pinned ? "active" : ""}" title="${item.pinned ? "Desfijar proyecto" : "Fijar proyecto"}" aria-label="${item.pinned ? "Desfijar proyecto" : "Fijar proyecto"}"><i class="ico pin"></i></button>
         <button data-project="remove" class="delete" title="Quitar de recientes" aria-label="Quitar de recientes"><i class="ico trash"></i></button>
       </div>`;
     row.title = item.path;
@@ -110,6 +111,8 @@ function wireProjects(s: State) {
         return;
       }
       if (action === "remove") {
+        const name = item.path.split(/[\\/]/).pop() || item.path;
+        if (!window.confirm(`¿Quitar «${name}» de proyectos recientes?\nNo se eliminarán archivos del disco.`)) return;
         remember(localStorage, item, true);
       } else {
         const path = action === "add" ? await invoke<string | null>("select_folder") : item.path;
@@ -211,11 +214,12 @@ function settings() {
 function about() {
   const version = binaryInfo?.version || "No detectado";
   const source = binaryInfo?.source || "No disponible";
-  return `<section class="view-card about-view"><h2>Acerca de / About</h2><div class="about-grid"><section class="about-brand"><div class="about-identity"><img class="about-logo-image" src="/assets/branding/anilang-trans.png" alt="ANILang"><div><h1>ANILang Control Center</h1><p>Versión v1.0.0</p><p>ANILang CLI ${version}</p></div></div><p>Entorno de desarrollo local y panel de control para el lenguaje de programación ANILang. Administra servidores, proyectos, plantillas y ejemplos desde una única aplicación nativa.</p><p>El Control Center conecta la experiencia visual con el compilador, la máquina virtual, el motor de ejecución y el servidor HTTP de ANILang.</p><p>Licencia: Apache License 2.0<br>© 2026 Mario Ramos · ANILang Project</p></section><section class="system-info"><h3>Información del sistema y compilación</h3><div>Tecnología: <b>Rust + Tauri</b></div><div>Motor: <b>${version}</b></div><div>Origen: <b>${source}</b></div><div>Arquitectura: <b>Native desktop build</b></div><div>Estado: <b>${binaryInfo ? "Listo para desarrollo" : "Binario pendiente"}</b></div><div>Runtime: <b>Compiler · Bytecode VM</b></div><div class="about-actions"><button><i class="ico book"></i>Documentación</button><button><i class="ico github"></i>Repositorio GitHub</button><button id="check-updates"><i class="ico refresh"></i>Buscar actualizaciones</button><button id="copy-system"><i class="ico copy"></i>Copiar info del sistema</button></div></section></div><div class="about-capabilities"><h3>Qué puedes hacer con ANILang</h3><div class="capability-grid"><div><b>Servidor local</b><span>Inicia y detén el servidor HTTP, abre el sitio y consulta su estado.</span></div><div><b>Proyectos</b><span>Organiza proyectos recientes y accede rápidamente a sus herramientas.</span></div><div><b>Plantillas</b><span>Crea una base para sitios web, APIs, arrays, funciones y clases.</span></div><div><b>Lenguaje y runtime</b><span>Prueba ejemplos, inspecciona logs y trabaja con el compilador nativo.</span></div></div></div></section>`;
+  const compatibility = binaryInfo ? (binaryInfo.compatible ? "Compatible" : binaryInfo.compatibility_message) : "Binario pendiente";
+  return `<section class="view-card about-view"><h2>Acerca de / About</h2><div class="about-grid"><section class="about-brand"><div class="about-identity"><img class="about-logo-image" src="/assets/branding/anilang-trans.png" alt="ANILang"><div><h1>ANILang Control Center</h1><p>Versión v${DESKTOP_VERSION}</p><p>ANILang CLI ${version}</p></div></div><p>Entorno de desarrollo local y panel de control para el lenguaje de programación ANILang. Administra servidores, proyectos, plantillas y ejemplos desde una única aplicación nativa.</p><p>El Control Center conecta la experiencia visual con el compilador, la máquina virtual, el motor de ejecución y el servidor HTTP de ANILang.</p><p>Licencia: Apache License 2.0<br>© 2026 Mario Ramos · ANILang Project</p></section><section class="system-info"><h3>Información del sistema y compilación</h3><div>Tecnología: <b>Rust + Tauri</b></div><div>Motor: <b>${version}</b></div><div>Origen: <b>${source}</b></div><div>Compatibilidad CLI: <b>${compatibility}</b></div><div>Arquitectura: <b>Native desktop build</b></div><div>Estado: <b>${binaryInfo?.compatible ? "Listo para desarrollo" : "Revisión necesaria"}</b></div><div>Runtime: <b>Compiler · Bytecode VM</b></div><div class="about-actions"><button><i class="ico book"></i>Documentación</button><button><i class="ico github"></i>Repositorio GitHub</button><button id="check-updates"><i class="ico refresh"></i>Buscar actualizaciones</button><button id="copy-system"><i class="ico copy"></i>Copiar info del sistema</button></div></section></div><div class="about-capabilities"><h3>Qué puedes hacer con ANILang</h3><div class="capability-grid"><div><b>Servidor local</b><span>Inicia y detén el servidor HTTP, abre el sitio y consulta su estado.</span></div><div><b>Proyectos</b><span>Organiza proyectos recientes y accede rápidamente a sus herramientas.</span></div><div><b>Plantillas</b><span>Crea una base para sitios web, APIs, arrays, funciones y clases.</span></div><div><b>Lenguaje y runtime</b><span>Prueba ejemplos, inspecciona logs y trabaja con el compilador nativo.</span></div></div></div></section>`;
 }
 function render(s: State) {
   document.documentElement.dataset.theme = settingsState.theme;
-  app.innerHTML = `<div class="window-shell"><header class="titlebar" data-tauri-drag-region><img class="titlebar-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center - v1.2.0</strong><span class="window-actions"><button id="minimize">−</button><button id="maximize">□</button><button id="close">×</button></span></header><header class="app-header"><img class="header-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center</strong><span class="environment">Local Development Environment v1.2.0</span></header><main class="dashboard"><div id="ui-error" class="ui-error" hidden></div>${common(s)}<nav class="tabs">${tabs.map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}">${label}</button>`).join("")}</nav>${tab === "dashboard" ? dashboard(s) : tab === "projects" ? projects() : tab === "templates" ? templates() : tab === "examples" ? examples() : tab === "logs" ? logs() : tab === "settings" ? settings() : about()}</main><footer>Listo • Servidor ${s.status === "running" ? "ejecutándose" : "detenido"} en puerto 18080 • ANILang v1.2.4</footer></div>`;
+  app.innerHTML = `<div class="window-shell"><header class="titlebar" data-tauri-drag-region><img class="titlebar-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center - v${DESKTOP_VERSION}</strong><span class="window-actions"><button id="minimize">−</button><button id="maximize">□</button><button id="close">×</button></span></header><header class="app-header"><img class="header-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center</strong><span class="environment">Local Development Environment v${DESKTOP_VERSION}</span></header><main class="dashboard"><div id="ui-error" class="ui-error" hidden></div>${common(s)}<nav class="tabs">${tabs.map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}">${label}</button>`).join("")}</nav>${tab === "dashboard" ? dashboard(s) : tab === "projects" ? projects() : tab === "templates" ? templates() : tab === "examples" ? examples() : tab === "logs" ? logs() : tab === "settings" ? settings() : about()}</main><footer>Listo • Servidor ${s.status === "running" ? "ejecutándose" : "detenido"} en puerto 18080 • ANILang v${DESKTOP_VERSION}</footer></div>`;
   wire(s);
   if (tab === "examples") void populateRealExamples();
 }
@@ -326,7 +330,7 @@ function wire(s: State) {
     (event.currentTarget as HTMLButtonElement).textContent = "✓ No hay actualizaciones";
   });
   document.querySelector<HTMLButtonElement>("#copy-system")?.addEventListener("click", async (event) => {
-    await navigator.clipboard?.writeText("ANILang Control Center v1.0.0\nANILang Engine v1.2.4\nRust + Tauri");
+    await navigator.clipboard?.writeText(`ANILang Control Center v${DESKTOP_VERSION}\nANILang CLI ${version}\nRust + Tauri`);
     (event.currentTarget as HTMLButtonElement).textContent = "✓ Información copiada";
   });
   document.querySelectorAll<HTMLButtonElement>(".category").forEach(
@@ -505,6 +509,31 @@ async function refresh() {
       .finally(() => { binaryProbe = null; render(state); });
   }
 }
+
+window.addEventListener("keydown", async (event) => {
+  if (!event.ctrlKey || event.altKey || event.metaKey) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.matches("input, textarea, select")) return;
+  const key = event.key.toLowerCase();
+  if (!(key === "s" || key === "o" || key === "l" || event.key === ",")) return;
+  event.preventDefault();
+  try {
+    if (key === "s") {
+      const state = await invoke<State>("runtime_state");
+      await invoke(state.status === "running" ? "stop_server" : "start_server");
+    } else if (key === "o") {
+      await invoke("open_server_url");
+    } else if (key === "l") {
+      tab = "logs";
+    } else {
+      tab = "settings";
+    }
+    await refresh();
+  } catch (error) {
+    showError(error);
+  }
+});
+
 refresh();
 window.setInterval(() => {
   if (tab === "dashboard") void refresh();
