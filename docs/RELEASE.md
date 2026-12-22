@@ -1,6 +1,6 @@
 # Anilang 0.1.0 release artifacts
 
-![Anilang release](../assets/branding/anilang-banner-primary.jpg)
+![Anilang release](https://raw.githubusercontent.com/marrionesa/ANILang/main/assets/branding/anilang-banner-primary.jpg)
 
 The user-facing distribution is a native release artifact, not a Cargo
 installation. The first release targets Linux `x86_64` and Windows `x86_64`.

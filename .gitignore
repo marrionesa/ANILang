@@ -1,4 +1,7 @@
 /target
+desktop/node_modules/
+desktop/dist/
+desktop/src-tauri/target/
 
 # Private planning and local-only material
 MIS_NOTAS.md

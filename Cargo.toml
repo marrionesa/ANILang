@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/anilang-syntax", "crates/anilang-value", "crates/anilang-memory", "crates/anilang-stdlib", "crates/anilang-streams", "crates/anilang-bytecode", "crates/anilang-compiler", "crates/anilang-vm", "crates/anilang-engine", "crates/anilang-server", "crates/anilang-cli", "crates/anilang-package", "crates/anilang-php-compat"]
+members = ["crates/anilang-syntax", "crates/anilang-value", "crates/anilang-memory", "crates/anilang-stdlib", "crates/anilang-streams", "crates/anilang-bytecode", "crates/anilang-compiler", "crates/anilang-vm", "crates/anilang-engine", "crates/anilang-server", "crates/anilang-cli", "crates/anilang-package", "crates/anilang-php-compat", "crates/anilang-desktop"]
+exclude = ["desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
