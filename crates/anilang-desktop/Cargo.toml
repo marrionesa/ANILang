@@ -1,0 +1,12 @@
+[package]
+name = "anilang-desktop"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+description = "ANILang desktop control-plane primitives."
+license.workspace = true
+repository.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
