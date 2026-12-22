@@ -6,7 +6,9 @@ type State = {
   address: string;
   document_root: string;
   message: string;
+  uptime_seconds: number | null;
 };
+type ExampleResult = { output: string; exit_code: number | null; duration_ms: number; success: boolean };
 type Tab = "dashboard" | "projects" | "templates" | "examples" | "logs" | "settings" | "about";
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let tab: Tab = "dashboard";
@@ -41,7 +43,8 @@ const exampleFiles: Record<string, string> = {
 };
 function common(state: State) {
   const running = state.status === "running";
-  return `<div class="shared-status"><fieldset class="panel"><legend>Estado del Servidor</legend><div class="status-pill ${running ? "online" : "offline"}">◉ &nbsp;<strong>${running ? `ACTIVE / ${state.address}` : "Servidor detenido"}</strong></div><div class="status-details"><span>Uptime: <b>—</b></span><span>Peticiones: <b>—</b></span><span>Memoria: <b>—</b></span></div></fieldset><fieldset class="panel actions-panel"><legend>Acciones</legend><div class="action-grid"><button id="start" class="success" ${running ? "disabled" : ""}><span class="action-play">▶</span> Iniciar servidor</button><button id="stop" class="danger" ${running ? "" : "disabled"}><span class="action-stop">■</span> Detener servidor</button><button id="open-web">🌐 Abrir web</button><button id="show-logs">▤ Ver logs</button></div></fieldset></div>`;
+  const uptime = state.uptime_seconds == null ? "—" : `${Math.floor(state.uptime_seconds / 3600).toString().padStart(2, "0")}h ${Math.floor((state.uptime_seconds % 3600) / 60).toString().padStart(2, "0")}m ${String(state.uptime_seconds % 60).padStart(2, "0")}s`;
+  return `<div class="shared-status"><fieldset class="panel"><legend>Estado del Servidor</legend><div class="status-pill ${running ? "online" : "offline"}">◉ &nbsp;<strong>${running ? `ACTIVE / ${state.address}` : "Servidor detenido"}</strong></div><div class="status-details"><span>Uptime: <b>${uptime}</b></span><span>Peticiones: <b>—</b></span><span>Memoria: <b>—</b></span></div></fieldset><fieldset class="panel actions-panel"><legend>Acciones</legend><div class="action-grid"><button id="start" class="success" ${running ? "disabled" : ""}><span class="action-play">▶</span> Iniciar servidor</button><button id="stop" class="danger" ${running ? "" : "disabled"}><span class="action-stop">■</span> Detener servidor</button><button id="open-web">🌐 Abrir web</button><button id="show-logs">▤ Ver logs</button></div></fieldset></div>`;
 }
 function dashboard(s: State) {
   const live = s.status === "running" ? `${s.message}\n[INFO] Servidor ANILang preparado en ${s.address}\n[INFO] Escuchando nuevas conexiones...` : "";
@@ -78,7 +81,7 @@ const exampleData: Record<string, { title: string; description: string; file: st
 function examples() {
   const names = Object.keys(exampleData);
   const first = exampleData[names[0]];
-  return `<section class="examples-layout"><aside class="view-card categories"><div class="view-heading"><h2>Categorías</h2><input id="example-search" placeholder="Buscar..."></div>${names.map((x, i) => `<button class="category ${i === 0 ? "selected" : ""}" data-category="${x}">‹› &nbsp;${x}</button>`).join("")}</aside><section class="view-card example-detail"><div class="view-heading"><div><h2 id="example-title">Ejemplo: ${first.title}</h2><p id="example-description">${first.description}</p></div><div><button>✓ Check</button><button class="success" data-example="${first.file}">▷ Run</button></div></div><pre id="example-code" class="code-block">${first.code}</pre><h2>Salida / Output</h2><pre id="example-output" class="console"></pre></section></section>`;
+  return `<section class="examples-layout"><aside class="view-card categories"><div class="view-heading"><h2>Categorías</h2><input id="example-search" placeholder="Buscar..."></div>${names.map((x, i) => `<button class="category ${i === 0 ? "selected" : ""}" data-category="${x}" data-file="${exampleData[x].file}">‹› &nbsp;${x}</button>`).join("")}</aside><section class="view-card example-detail"><div class="view-heading"><div><h2 id="example-title">Ejemplo: ${first.title}</h2><p id="example-description">${first.description}</p></div><div><button id="check-example">✓ Check</button><button id="copy-example">▣ Copy</button><button id="open-example">↗ Open</button><button class="success" data-example="${first.file}">▷ Run</button></div></div><pre id="example-code" class="code-block">${first.code}</pre><h2>Salida / Output</h2><pre id="example-output" class="console"></pre></section></section>`;
 }
 function logs(s: State) {
   const live = s.status === "running" ? `${s.message}\n[INFO] Servidor activo en ${s.address}` : "";
@@ -92,8 +95,53 @@ function about() {
 }
 function render(s: State) {
   document.documentElement.dataset.theme = settingsState.theme;
-  app.innerHTML = `<div class="window-shell"><header class="titlebar" data-tauri-drag-region><img class="titlebar-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center - v1.2.0</strong><span class="window-actions"><button id="minimize">−</button><button id="maximize">□</button><button id="close">×</button></span></header><header class="app-header"><img class="header-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center</strong><span class="environment">Local Development Environment v1.2.0</span></header><main class="dashboard">${common(s)}<nav class="tabs">${tabs.map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}">${label}</button>`).join("")}</nav>${tab === "dashboard" ? dashboard(s) : tab === "projects" ? projects() : tab === "templates" ? templates() : tab === "examples" ? examples() : tab === "logs" ? logs(s) : tab === "settings" ? settings() : about()}</main><footer>Listo • Servidor ${s.status === "running" ? "ejecutándose" : "detenido"} en puerto 18080 • ANILang v1.2.4</footer></div>`;
+  app.innerHTML = `<div class="window-shell"><header class="titlebar" data-tauri-drag-region><img class="titlebar-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center - v1.2.0</strong><span class="window-actions"><button id="minimize">−</button><button id="maximize">□</button><button id="close">×</button></span></header><header class="app-header"><img class="header-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center</strong><span class="environment">Local Development Environment v1.2.0</span></header><main class="dashboard"><div id="ui-error" class="ui-error" hidden></div>${common(s)}<nav class="tabs">${tabs.map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}">${label}</button>`).join("")}</nav>${tab === "dashboard" ? dashboard(s) : tab === "projects" ? projects() : tab === "templates" ? templates() : tab === "examples" ? examples() : tab === "logs" ? logs(s) : tab === "settings" ? settings() : about()}</main><footer>Listo • Servidor ${s.status === "running" ? "ejecutándose" : "detenido"} en puerto 18080 • ANILang v1.2.4</footer></div>`;
   wire(s);
+  if (tab === "examples") void populateRealExamples();
+}
+function showError(error: unknown) {
+  const banner = document.querySelector<HTMLElement>("#ui-error");
+  if (!banner) return;
+  banner.hidden = false;
+  banner.innerHTML = `<strong>Error:</strong> ${String(error)} <button aria-label="Cerrar error">×</button>`;
+  banner.querySelector("button")?.addEventListener("click", () => { banner.hidden = true; });
+}
+async function populateRealExamples() {
+  const categories = document.querySelector<HTMLElement>(".categories");
+  if (!categories || categories.dataset.loaded === "true") return;
+  try {
+    const files = await invoke<string[]>("list_examples");
+    const existing = new Set(Array.from(categories.querySelectorAll<HTMLButtonElement>(".category")).map((button) => button.dataset.file));
+    for (const file of files) {
+      if (existing.has(file)) continue;
+      const label = file.replace(/\.php$/, "").replace(/[-_]/g, " ");
+      const button = document.createElement("button");
+      button.className = "category real-example";
+      button.dataset.category = label;
+      button.dataset.file = file;
+      button.textContent = `‹›  ${label}`;
+      categories.append(button);
+      button.addEventListener("click", () => selectRealExample(button, file, label));
+    }
+    categories.dataset.loaded = "true";
+  } catch (error) {
+    console.error("Could not load examples", error);
+  }
+}
+async function selectRealExample(button: HTMLButtonElement, file: string, label: string) {
+  document.querySelectorAll(".category").forEach((item) => item.classList.remove("selected"));
+  button.classList.add("selected");
+  try {
+    const code = await invoke<string>("read_example", { name: file });
+    document.querySelector<HTMLElement>("#example-title")!.textContent = `Ejemplo: ${label}`;
+    document.querySelector<HTMLElement>("#example-description")!.textContent = `Ejemplo ejecutable del catálogo oficial (${file}).`;
+    document.querySelector<HTMLElement>("#example-code")!.textContent = code;
+    document.querySelector<HTMLElement>("#example-output")!.textContent = "";
+    const run = document.querySelector<HTMLButtonElement>(".example-detail .view-heading button:last-child");
+    if (run) run.dataset.example = file;
+  } catch (error) {
+    console.error("Could not read example", error);
+  }
 }
 function wire(s: State) {
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(
@@ -104,16 +152,15 @@ function wire(s: State) {
       }),
   );
   document.querySelector<HTMLButtonElement>("#pick-document-root")?.addEventListener("click", async () => {
-    const selected = await invoke<string | null>("select_folder");
+    let selected: string | null;
+    try { selected = await invoke<string | null>("select_folder"); } catch (error) { showError(error); return; }
     const input = document.querySelector<HTMLInputElement>("#document-root");
     if (selected && input) {
       try {
         await invoke("set_document_root", { path: selected });
         input.value = selected;
         await refresh();
-      } catch (error) {
-        console.error("Could not change document root", error);
-      }
+      } catch (error) { showError(error); }
     }
   });
   document.querySelector<HTMLButtonElement>("#apply-server-port")?.addEventListener("click", async () => {
@@ -124,9 +171,7 @@ function wire(s: State) {
       settingsState = { ...settingsState, port };
       saveSettings(settingsState);
       await refresh();
-    } catch (error) {
-      console.error("Could not change server port", error);
-    }
+    } catch (error) { showError(error); }
   });
   document.querySelector<HTMLButtonElement>("#save-settings")?.addEventListener("click", () => {
     settingsState = { theme: (document.querySelector<HTMLSelectElement>("#setting-theme")?.value || "system") as DesktopSettings["theme"], port: Number(document.querySelector<HTMLInputElement>("#setting-port")?.value || 18080), logLevel: document.querySelector<HTMLSelectElement>("#setting-level")?.value || "INFO", retention: document.querySelector<HTMLSelectElement>("#setting-retention")?.value || "30 días" };
@@ -252,16 +297,27 @@ function wire(s: State) {
         const button = document.querySelector<HTMLButtonElement>(
           ".example-detail .view-heading button:last-child",
         );
-        const result = await invoke<string>("run_example", {
+        const result = await invoke<ExampleResult>("run_example", {
           name: button?.dataset.example || "variables.php",
           checkOnly: true,
         });
         const output = document.querySelector<HTMLElement>("#example-output");
-        if (output) output.textContent = `[CHECK]\n${result}`;
+        if (output) output.textContent = `[CHECK] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${result.output}`;
       } catch (error) {
         console.error("Example check failed", error);
       }
     });
+  document.querySelector<HTMLButtonElement>("#copy-example")?.addEventListener("click", async (event) => {
+    const code = document.querySelector<HTMLElement>("#example-code")?.textContent || "";
+    await navigator.clipboard?.writeText(code);
+    (event.currentTarget as HTMLButtonElement).textContent = "✓ Copied";
+    window.setTimeout(() => ((event.currentTarget as HTMLButtonElement).textContent = "▣ Copy"), 1200);
+  });
+  document.querySelector<HTMLButtonElement>("#open-example")?.addEventListener("click", async () => {
+    const run = document.querySelector<HTMLButtonElement>(".example-detail .view-heading button:last-child");
+    const name = run?.dataset.example || "variables.php";
+    try { await invoke("open_example", { name }); } catch (error) { console.error("Could not open example", error); }
+  });
   document
     .querySelector<HTMLButtonElement>(
       ".example-detail .view-heading button:last-child",
@@ -271,12 +327,12 @@ function wire(s: State) {
         const button = document.querySelector<HTMLButtonElement>(
           ".example-detail .view-heading button:last-child",
         );
-        const result = await invoke<string>("run_example", {
+        const result = await invoke<ExampleResult>("run_example", {
           name: button?.dataset.example || "variables.php",
           checkOnly: false,
         });
         const output = document.querySelector<HTMLElement>("#example-output");
-        if (output) output.textContent = `[RUN]\n${result}`;
+        if (output) output.textContent = `[RUN] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${result.output}`;
       } catch (error) {
         console.error("Example run failed", error);
       }
@@ -284,14 +340,12 @@ function wire(s: State) {
   document
     .querySelector<HTMLButtonElement>("#start")
     ?.addEventListener("click", async () => {
-      await invoke("start_server");
-      refresh();
+      try { await invoke("start_server"); await refresh(); } catch (error) { showError(error); }
     });
   document
     .querySelector<HTMLButtonElement>("#stop")
     ?.addEventListener("click", async () => {
-      await invoke("stop_server");
-      refresh();
+      try { await invoke("stop_server"); await refresh(); } catch (error) { showError(error); }
     });
   document
     .querySelector<HTMLButtonElement>("#show-logs")
@@ -319,3 +373,6 @@ async function refresh() {
   render(await invoke<State>("runtime_state"));
 }
 refresh();
+window.setInterval(() => {
+  if (tab === "dashboard") void refresh();
+}, 1000);

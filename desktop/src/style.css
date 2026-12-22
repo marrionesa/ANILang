@@ -146,3 +146,13 @@ html[data-theme="dark"] .environment{background:#354453;color:#dbe5ee}
 html[data-theme="dark"] .template-card span,html[data-theme="dark"] .view-heading p,html[data-theme="dark"] .console-heading span{color:#b5c3cf}
 html[data-theme="dark"] .console{background:#151d25;color:#d9e3eb}
 html[data-theme="dark"] .status-pill.offline{background:#3a292c;color:#ffb6b6;border-color:#9b5656}
+ .ui-error {
+  margin: 6px 10px 0;
+  padding: 7px 10px;
+  border: 1px solid #c84949;
+  border-radius: 4px;
+  background: #fff0f0;
+  color: #8d2020;
+  font-size: 12px;
+}
+.ui-error button { float: right; border: 0; background: transparent; color: inherit; cursor: pointer; }

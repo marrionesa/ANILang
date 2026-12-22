@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::time::Instant;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
@@ -73,6 +74,7 @@ pub enum DesktopError {
 pub struct ServerController {
     config: ServerConfig,
     child: Option<Child>,
+    started_at: Option<Instant>,
 }
 
 impl ServerController {
@@ -81,6 +83,7 @@ impl ServerController {
         Ok(Self {
             config,
             child: None,
+            started_at: None,
         })
     }
 
@@ -94,6 +97,7 @@ impl ServerController {
                 Ok(None) => ServerStatus::Running,
                 Ok(Some(_)) | Err(_) => {
                     self.child = None;
+                    self.started_at = None;
                     ServerStatus::Stopped
                 }
             }
@@ -127,6 +131,7 @@ impl ServerController {
                 .spawn()
                 .map_err(|error| DesktopError::SpawnFailed(error.to_string()))?,
         );
+        self.started_at = Some(Instant::now());
         Ok(())
     }
 
@@ -138,7 +143,22 @@ impl ServerController {
             .kill()
             .map_err(|error| DesktopError::SpawnFailed(error.to_string()))?;
         let _ = child.wait();
+        self.started_at = None;
         Ok(())
+    }
+
+    pub fn uptime_seconds(&mut self) -> Option<u64> {
+        if self.status() != ServerStatus::Running {
+            return None;
+        }
+        self.started_at.map(|started| started.elapsed().as_secs())
+    }
+
+    pub fn restart(&mut self) -> Result<(), DesktopError> {
+        if self.status() == ServerStatus::Running {
+            self.stop()?;
+        }
+        self.start()
     }
 
     pub fn document_root(&self) -> &Path {
@@ -209,6 +229,15 @@ mod tests {
             controller.start(),
             Err(DesktopError::SpawnFailed(_))
         ));
+        assert_eq!(controller.status(), ServerStatus::Stopped);
+    }
+
+    #[test]
+    fn restart_reports_missing_binary_without_panicking() {
+        let mut config = ServerConfig::default();
+        config.executable = PathBuf::from("anilang-desktop-test-missing");
+        let mut controller = ServerController::new(config).unwrap();
+        assert!(matches!(controller.restart(), Err(DesktopError::SpawnFailed(_))));
         assert_eq!(controller.status(), ServerStatus::Stopped);
     }
 
