@@ -19,6 +19,13 @@ const HEALTH_CHECK_INTERVAL: Duration = Duration::from_millis(50);
 pub type LogEntry = (u64, &'static str, String);
 type Logs = Arc<Mutex<VecDeque<LogEntry>>>;
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProcessMetrics {
+    pub requests: u64,
+    pub memory_bytes: Option<u64>,
+    pub cpu_percent: Option<f64>,
+}
+
 fn push_log(logs: &Logs, source: &'static str, message: impl Into<String>) {
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -247,6 +254,31 @@ impl ServerController {
         queue.iter().cloned().collect()
     }
 
+    pub fn metrics(&mut self) -> ProcessMetrics {
+        let requests = self
+            .logs(false)
+            .iter()
+            .filter(|(_, _, message)| {
+                message.contains("HTTP")
+                    || message.starts_with("GET ")
+                    || message.starts_with("POST ")
+                    || message.starts_with("PUT ")
+                    || message.starts_with("DELETE ")
+                    || message.starts_with("PATCH ")
+            })
+            .count() as u64;
+        let (memory_bytes, cpu_percent) = self
+            .child
+            .as_ref()
+            .and_then(|child| process_metrics(child.id(), self.started_at))
+            .unwrap_or((None, None));
+        ProcessMetrics {
+            requests,
+            memory_bytes,
+            cpu_percent,
+        }
+    }
+
     pub fn stop(&mut self) -> Result<(), DesktopError> {
         let Some(mut child) = self.child.take() else {
             return Err(DesktopError::NotRunning);
@@ -319,6 +351,34 @@ impl ServerController {
         self.config = candidate;
         Ok(())
     }
+}
+
+#[cfg(target_os = "linux")]
+fn process_metrics(pid: u32, started_at: Option<Instant>) -> Option<(Option<u64>, Option<f64>)> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+    let memory_bytes = status.lines().find_map(|line| {
+        let value = line
+            .strip_prefix("VmRSS:")?
+            .trim()
+            .strip_suffix(" kB")?
+            .trim();
+        value.parse::<u64>().ok().map(|kb| kb * 1024)
+    });
+    let cpu_percent = std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| {
+            let fields: Vec<&str> = stat.split_whitespace().collect();
+            let user_ticks = fields.get(13)?.parse::<f64>().ok()?;
+            let system_ticks = fields.get(14)?.parse::<f64>().ok()?;
+            let elapsed = started_at?.elapsed().as_secs_f64().max(0.001);
+            Some(((user_ticks + system_ticks) / 100.0 / elapsed) * 100.0)
+        });
+    Some((memory_bytes, cpu_percent))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_metrics(_pid: u32, _started_at: Option<Instant>) -> Option<(Option<u64>, Option<f64>)> {
+    None
 }
 
 impl Drop for ServerController {
@@ -518,5 +578,23 @@ mod tests {
             controller.set_executable(PathBuf::new()),
             Err(DesktopError::InvalidConfig("executable cannot be empty"))
         ));
+    }
+
+    #[test]
+    fn metrics_count_only_real_http_events_and_are_empty_when_stopped() {
+        let mut controller = ServerController::new(ServerConfig::default()).unwrap();
+        push_log(&controller.logs, "stdout", "server ready");
+        push_log(&controller.logs, "stdout", "GET /index.php - 200 OK");
+        push_log(
+            &controller.logs,
+            "stdout",
+            "[HTTP] POST /api/status - 200 OK",
+        );
+        push_log(&controller.logs, "stderr", "warning: slow request");
+
+        let metrics = controller.metrics();
+        assert_eq!(metrics.requests, 2);
+        assert_eq!(metrics.memory_bytes, None);
+        assert_eq!(metrics.cpu_percent, None);
     }
 }

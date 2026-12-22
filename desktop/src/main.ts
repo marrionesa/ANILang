@@ -9,9 +9,13 @@ type State = {
   document_root: string;
   message: string;
   uptime_seconds: number | null;
+  requests: number;
+  memory_bytes: number | null;
+  cpu_percent: number | null;
 };
 type BinaryInfo = { path: string; version: string; source: string; compatible: boolean; compatibility_message: string };
-type ExampleResult = { output: string; exit_code: number | null; duration_ms: number; success: boolean };
+type Diagnostic = { file: string | null; line: number | null; column: number | null; message: string; stack: string[] };
+type ExampleResult = { output: string; exit_code: number | null; duration_ms: number; success: boolean; diagnostic?: Diagnostic | null };
 type Tab = "dashboard" | "projects" | "templates" | "examples" | "logs" | "settings" | "about";
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let tab: Tab = "dashboard";
@@ -52,7 +56,9 @@ function common(state: State) {
   const transitional = state.status === "starting" || state.status === "stopping";
   const statusLabel = state.status === "running" ? `ACTIVE / ${state.address}` : state.status === "starting" ? "Iniciando servidor" : state.status === "stopping" ? "Deteniendo servidor" : state.status === "failed" ? "Error del servidor" : "Servidor detenido";
   const uptime = state.uptime_seconds == null ? "—" : `${Math.floor(state.uptime_seconds / 3600).toString().padStart(2, "0")}h ${Math.floor((state.uptime_seconds % 3600) / 60).toString().padStart(2, "0")}m ${String(state.uptime_seconds % 60).padStart(2, "0")}s`;
-  return `<div class="shared-status"><fieldset class="panel"><legend>Estado del Servidor</legend><div class="status-pill ${running ? "online" : "offline"}">◉ &nbsp;<strong>${statusLabel}</strong></div><div class="status-details"><span>Uptime: <b>${uptime}</b></span><span>Peticiones: <b>—</b></span><span>Memoria: <b>—</b></span></div></fieldset><fieldset class="panel actions-panel"><legend>Acciones</legend><div class="action-grid"><button id="start" class="success" ${running || transitional ? "disabled" : ""}><span class="action-play">▶</span> Iniciar servidor</button><button id="stop" class="danger" ${running && !transitional ? "" : "disabled"}><span class="action-stop">■</span> Detener servidor</button><button id="open-web" ${running ? "" : "disabled"}>🌐 Abrir web</button><button id="show-logs">▤ Ver logs</button></div></fieldset></div>`;
+  const memory = state.memory_bytes == null ? "—" : `${(state.memory_bytes / 1024 / 1024).toFixed(1)} MB`;
+  const cpu = state.cpu_percent == null ? "—" : `${state.cpu_percent.toFixed(1)}%`;
+  return `<div class="shared-status"><fieldset class="panel"><legend>Estado del Servidor</legend><div class="status-pill ${running ? "online" : "offline"}">◉ &nbsp;<strong>${statusLabel}</strong></div><div class="status-details"><span>Uptime: <b>${uptime}</b></span><span>Peticiones: <b>${running ? state.requests : "—"}</b></span><span>Memoria: <b>${running ? memory : "—"}</b> · CPU: <b>${running ? cpu : "—"}</b></span></div></fieldset><fieldset class="panel actions-panel"><legend>Acciones</legend><div class="action-grid"><button id="start" class="success" ${running || transitional ? "disabled" : ""}><span class="action-play">▶</span> Iniciar servidor</button><button id="stop" class="danger" ${running && !transitional ? "" : "disabled"}><span class="action-stop">■</span> Detener servidor</button><button id="open-web" ${running ? "" : "disabled"}>🌐 Abrir web</button><button id="show-logs">▤ Ver logs</button></div></fieldset></div>`;
 }
 function dashboard(s: State) {
   const live = "";
@@ -215,7 +221,7 @@ function about() {
   const version = binaryInfo?.version || "No detectado";
   const source = binaryInfo?.source || "No disponible";
   const compatibility = binaryInfo ? (binaryInfo.compatible ? "Compatible" : binaryInfo.compatibility_message) : "Binario pendiente";
-  return `<section class="view-card about-view"><h2>Acerca de / About</h2><div class="about-grid"><section class="about-brand"><div class="about-identity"><img class="about-logo-image" src="/assets/branding/anilang-trans.png" alt="ANILang"><div><h1>ANILang Control Center</h1><p>Versión v${DESKTOP_VERSION}</p><p>ANILang CLI ${version}</p></div></div><p>Entorno de desarrollo local y panel de control para el lenguaje de programación ANILang. Administra servidores, proyectos, plantillas y ejemplos desde una única aplicación nativa.</p><p>El Control Center conecta la experiencia visual con el compilador, la máquina virtual, el motor de ejecución y el servidor HTTP de ANILang.</p><p>Licencia: Apache License 2.0<br>© 2026 Mario Ramos · ANILang Project</p></section><section class="system-info"><h3>Información del sistema y compilación</h3><div>Tecnología: <b>Rust + Tauri</b></div><div>Motor: <b>${version}</b></div><div>Origen: <b>${source}</b></div><div>Compatibilidad CLI: <b>${compatibility}</b></div><div>Arquitectura: <b>Native desktop build</b></div><div>Estado: <b>${binaryInfo?.compatible ? "Listo para desarrollo" : "Revisión necesaria"}</b></div><div>Runtime: <b>Compiler · Bytecode VM</b></div><div class="about-actions"><button><i class="ico book"></i>Documentación</button><button><i class="ico github"></i>Repositorio GitHub</button><button id="check-updates"><i class="ico refresh"></i>Buscar actualizaciones</button><button id="copy-system"><i class="ico copy"></i>Copiar info del sistema</button></div></section></div><div class="about-capabilities"><h3>Qué puedes hacer con ANILang</h3><div class="capability-grid"><div><b>Servidor local</b><span>Inicia y detén el servidor HTTP, abre el sitio y consulta su estado.</span></div><div><b>Proyectos</b><span>Organiza proyectos recientes y accede rápidamente a sus herramientas.</span></div><div><b>Plantillas</b><span>Crea una base para sitios web, APIs, arrays, funciones y clases.</span></div><div><b>Lenguaje y runtime</b><span>Prueba ejemplos, inspecciona logs y trabaja con el compilador nativo.</span></div></div></div></section>`;
+  return `<section class="view-card about-view"><h2>Acerca de / About</h2><div class="about-grid"><section class="about-brand"><div class="about-identity"><img class="about-logo-image" src="/assets/branding/anilang-trans.png" alt="ANILang"><div><h1>ANILang Control Center</h1><p>Versión v${DESKTOP_VERSION}</p><p>ANILang CLI ${version}</p></div></div><p>Entorno de desarrollo local y panel de control para el lenguaje de programación ANILang. Administra servidores, proyectos, plantillas y ejemplos desde una única aplicación nativa.</p><p>El Control Center conecta la experiencia visual con el compilador, la máquina virtual, el motor de ejecución y el servidor HTTP de ANILang.</p><p>Licencia: Apache License 2.0<br>© 2026 Mario Ramos · ANILang Project</p></section><section class="system-info"><h3>Información del sistema y compilación</h3><div>Tecnología: <b>Rust + Tauri</b></div><div>Motor: <b>${version}</b></div><div>Origen: <b>${source}</b></div><div>Compatibilidad CLI: <b>${compatibility}</b></div><div>Arquitectura: <b>Native desktop build</b></div><div>Estado: <b>${binaryInfo?.compatible ? "Listo para desarrollo" : "Revisión necesaria"}</b></div><div>Runtime: <b>Compiler · Bytecode VM</b></div><div class="about-actions"><button id="open-docs"><i class="ico book"></i>Documentación</button><button id="open-repository"><i class="ico github"></i>Repositorio GitHub</button><button id="check-updates"><i class="ico refresh"></i>Buscar actualizaciones</button><button id="copy-system"><i class="ico copy"></i>Copiar info del sistema</button></div></section></div><div class="about-capabilities"><h3>Qué puedes hacer con ANILang</h3><div class="capability-grid"><div><b>Servidor local</b><span>Inicia y detén el servidor HTTP, abre el sitio y consulta su estado.</span></div><div><b>Proyectos</b><span>Organiza proyectos recientes y accede rápidamente a sus herramientas.</span></div><div><b>Plantillas</b><span>Crea una base para sitios web, APIs, arrays, funciones y clases.</span></div><div><b>Lenguaje y runtime</b><span>Prueba ejemplos, inspecciona logs y trabaja con el compilador nativo.</span></div></div></div></section>`;
 }
 function render(s: State) {
   document.documentElement.dataset.theme = settingsState.theme;
@@ -225,6 +231,13 @@ function render(s: State) {
 }
 function showError(error: unknown) {
   showNotice(String(error), true);
+}
+function formatDiagnostic(result: ExampleResult): string {
+  if (!result.diagnostic) return result.output;
+  const d = result.diagnostic;
+  const location = d.file ? `${d.file}${d.line == null ? "" : `:${d.line}`}${d.column == null ? "" : `:${d.column}`}` : "ubicación desconocida";
+  const stack = d.stack.length ? `\nStack:\n${d.stack.join("\n")}` : "";
+  return `[DIAGNÓSTICO] ${location}\n${d.message}${stack}\n\n${result.output}`;
 }
 function showNotice(message: string, isError = false) {
   const banner = document.querySelector<HTMLElement>("#ui-error");
@@ -333,6 +346,12 @@ function wire(s: State) {
     await navigator.clipboard?.writeText(`ANILang Control Center v${DESKTOP_VERSION}\nANILang CLI ${version}\nRust + Tauri`);
     (event.currentTarget as HTMLButtonElement).textContent = "✓ Información copiada";
   });
+  document.querySelector<HTMLButtonElement>("#open-docs")?.addEventListener("click", () => {
+    window.open("https://marrionesa.github.io/ANILang/", "_blank", "noopener,noreferrer");
+  });
+  document.querySelector<HTMLButtonElement>("#open-repository")?.addEventListener("click", () => {
+    window.open("https://github.com/marrionesa/ANILang", "_blank", "noopener,noreferrer");
+  });
   document.querySelectorAll<HTMLButtonElement>(".category").forEach(
     (b) =>
       (b.onclick = () => {
@@ -426,7 +445,7 @@ function wire(s: State) {
         ? await invoke<ExampleResult>("run_example", { name, checkOnly: operation === "check" })
         : await invoke<ExampleResult>("run_cli_operation", { operation, name });
       const output = document.querySelector<HTMLElement>("#example-output");
-      if (output) output.textContent = `[${operation.toUpperCase()}] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${result.output}`;
+      if (output) output.textContent = `[${operation.toUpperCase()}] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${formatDiagnostic(result)}`;
     } catch (error) {
       showError(error);
     }
@@ -449,11 +468,13 @@ function wire(s: State) {
   document
     .querySelector<HTMLButtonElement>("#start")
     ?.addEventListener("click", async () => {
+      if (s.status !== "stopped" && s.status !== "failed") return;
       try { await invoke("start_server"); await refresh(); } catch (error) { showError(error); }
     });
   document
     .querySelector<HTMLButtonElement>("#stop")
     ?.addEventListener("click", async () => {
+      if (s.status !== "running") return;
       try { await invoke("stop_server"); await refresh(); } catch (error) { showError(error); }
     });
   document
@@ -474,7 +495,7 @@ function wire(s: State) {
       const result = await invoke<ExampleResult>("run_example", { name: "variables.php", checkOnly });
       const output = document.querySelector<HTMLElement>("#dashboard-console");
       const operation = checkOnly ? "CHECK" : "RUN";
-      if (output) output.textContent = `[${operation}] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${result.output}`;
+      if (output) output.textContent = `[${operation}] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${formatDiagnostic(result)}`;
     } catch (error) {
       showError(error);
     } finally {
@@ -520,6 +541,7 @@ window.addEventListener("keydown", async (event) => {
   try {
     if (key === "s") {
       const state = await invoke<State>("runtime_state");
+      if (state.status !== "running" && state.status !== "stopped") return;
       await invoke(state.status === "running" ? "stop_server" : "start_server");
     } else if (key === "o") {
       await invoke("open_server_url");

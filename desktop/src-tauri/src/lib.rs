@@ -13,6 +13,9 @@ struct RuntimeState {
     document_root: String,
     message: String,
     uptime_seconds: Option<u64>,
+    requests: u64,
+    memory_bytes: Option<u64>,
+    cpu_percent: Option<f64>,
 }
 
 #[derive(serde::Serialize)]
@@ -25,11 +28,21 @@ struct BinaryInfo {
 }
 
 #[derive(Debug, serde::Serialize)]
+struct Diagnostic {
+    file: Option<String>,
+    line: Option<u32>,
+    column: Option<u32>,
+    message: String,
+    stack: Vec<String>,
+}
+
+#[derive(Debug, serde::Serialize)]
 struct ExampleResult {
     output: String,
     exit_code: Option<i32>,
     duration_ms: u128,
     success: bool,
+    diagnostic: Option<Diagnostic>,
 }
 
 const ALLOWED_CLI_OPERATIONS: [&str; 4] = ["run", "check", "compile", "test"];
@@ -65,6 +78,7 @@ fn runtime_state(state: tauri::State<'_, AppState>) -> RuntimeState {
         ServerStatus::Stopped => "stopped",
         ServerStatus::Running => "running",
     };
+    let metrics = controller.metrics();
     RuntimeState {
         status,
         address: controller.config().address(),
@@ -75,6 +89,9 @@ fn runtime_state(state: tauri::State<'_, AppState>) -> RuntimeState {
         }
         .into(),
         uptime_seconds: controller.uptime_seconds(),
+        requests: metrics.requests,
+        memory_bytes: metrics.memory_bytes,
+        cpu_percent: metrics.cpu_percent,
     }
 }
 
@@ -143,11 +160,21 @@ fn set_document_root(path: String, state: tauri::State<'_, AppState>) -> Result<
     if path.trim().is_empty() {
         return Err("document root cannot be empty".into());
     }
+    let document_root = std::path::PathBuf::from(path.trim());
+    if !document_root.exists() {
+        return Err(format!("document root does not exist: {}", document_root.display()));
+    }
+    if !document_root.is_dir() {
+        return Err(format!("document root is not a directory: {}", document_root.display()));
+    }
+    std::fs::read_dir(&document_root).map_err(|error| {
+        format!("document root is not readable ({}): {error}", document_root.display())
+    })?;
     state
         .0
         .lock()
         .map_err(|_| "state lock poisoned".to_string())?
-        .set_document_root(std::path::PathBuf::from(path))
+        .set_document_root(document_root)
         .map_err(|error| format!("{error:?}"))
 }
 
@@ -166,11 +193,18 @@ fn set_executable(path: String, state: tauri::State<'_, AppState>) -> Result<(),
     if path.trim().is_empty() {
         return Err("executable cannot be empty".into());
     }
+    let executable = std::path::PathBuf::from(path.trim());
+    if !executable.exists() {
+        return Err(format!("ANILang executable does not exist: {}", executable.display()));
+    }
+    if !executable.is_file() {
+        return Err(format!("ANILang executable is not a file: {}", executable.display()));
+    }
     state
         .0
         .lock()
         .map_err(|_| "state lock poisoned".to_string())?
-        .set_executable(std::path::PathBuf::from(path))
+        .set_executable(executable)
         .map_err(|error| format!("{error:?}"))
 }
 
@@ -340,11 +374,91 @@ fn run_native_example(operation: &str, name: &str) -> Result<ExampleResult, Stri
     if !output.stderr.is_empty() {
         result.push_str(&String::from_utf8_lossy(&output.stderr));
     }
+    let diagnostic = if output.status.success() {
+        None
+    } else {
+        parse_diagnostic(&result, Some(example.display().to_string()))
+    };
     Ok(ExampleResult {
         output: result,
         exit_code: output.status.code(),
         duration_ms: started.elapsed().as_millis(),
         success: output.status.success(),
+        diagnostic,
+    })
+}
+
+fn parse_diagnostic(output: &str, fallback_file: Option<String>) -> Option<Diagnostic> {
+    let lines: Vec<&str> = output.lines().collect();
+    let mut file = fallback_file;
+    let mut line = None;
+    let mut column = None;
+    let mut message = None;
+    let mut stack = Vec::new();
+
+    for raw in &lines {
+        let text = raw.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if let Some((candidate, rest)) = text.rsplit_once(':') {
+            if let Some((candidate, col)) = candidate.rsplit_once(':') {
+                if let Ok(value) = col.parse::<u32>() {
+                    if let Some((candidate, row)) = candidate.rsplit_once(':') {
+                        if let Ok(value_line) = row.parse::<u32>() {
+                            file = Some(candidate.trim().to_string());
+                            line = Some(value_line);
+                            column = Some(value);
+                            if !rest.trim().is_empty() {
+                                message = Some(rest.trim().to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if line.is_none() {
+            for marker in ["line ", "línea "] {
+                if let Some(position) = text.to_ascii_lowercase().find(marker) {
+                    let digits = text[position + marker.len()..]
+                        .split(|character: char| !character.is_ascii_digit())
+                        .next()
+                        .unwrap_or_default();
+                    if let Ok(value) = digits.parse::<u32>() {
+                        line = Some(value);
+                    }
+                }
+            }
+        }
+        if let Some(position) = text.to_ascii_lowercase().find("column") {
+            let digits = text[position + "column".len()..]
+                .split(|character: char| !character.is_ascii_digit())
+                .next()
+                .unwrap_or_default();
+            if let Ok(value) = digits.parse::<u32>() {
+                column = Some(value);
+            }
+        }
+        if text.to_ascii_lowercase().contains("stack trace")
+            || text.to_ascii_lowercase().starts_with("at ")
+        {
+            stack.push(text.to_string());
+        }
+        if message.is_none()
+            && (text.to_ascii_lowercase().contains("error")
+                || text.to_ascii_lowercase().contains("exception")
+                || text.to_ascii_lowercase().contains("failed"))
+        {
+            message = Some(text.to_string());
+        }
+    }
+
+    Some(Diagnostic {
+        file,
+        line,
+        column,
+        message: message.unwrap_or_else(|| "La operación de ANILang terminó con error".into()),
+        stack,
     })
 }
 
@@ -519,6 +633,20 @@ mod tests {
         let (compatible, message) = cli_compatibility("Anilang development build");
         assert!(!compatible);
         assert!(message.contains("versión semántica"));
+    }
+
+    #[test]
+    fn diagnostic_parser_extracts_location_and_stack() {
+        let diagnostic = super::parse_diagnostic(
+            "Runtime Error: failed\nexamples/app.php:12:8: undefined variable\nStack trace:\n at main()",
+            None,
+        )
+        .expect("diagnostic is always produced for failed output");
+        assert_eq!(diagnostic.file.as_deref(), Some("examples/app.php"));
+        assert_eq!(diagnostic.line, Some(12));
+        assert_eq!(diagnostic.column, Some(8));
+        assert!(diagnostic.message.contains("undefined variable"));
+        assert_eq!(diagnostic.stack, vec!["Stack trace:", "at main()"]);
     }
 
     #[test]
