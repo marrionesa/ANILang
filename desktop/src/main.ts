@@ -1,3 +1,4 @@
+import { last, recent, remember, type Project } from "./recent";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./style.css";
@@ -8,10 +9,14 @@ type State = {
   message: string;
   uptime_seconds: number | null;
 };
+type BinaryInfo = { path: string; version: string; source: string };
 type ExampleResult = { output: string; exit_code: number | null; duration_ms: number; success: boolean };
 type Tab = "dashboard" | "projects" | "templates" | "examples" | "logs" | "settings" | "about";
 const app = document.querySelector<HTMLDivElement>("#app")!;
 let tab: Tab = "dashboard";
+let binaryInfo: BinaryInfo | null = null;
+let binaryError = "";
+let binaryProbe: Promise<void> | null = null;
 const SETTINGS_KEY = "anilang-desktop-settings";
 type DesktopSettings = { theme: "system" | "light" | "dark"; port: number; logLevel: string; retention: string };
 const defaultSettings: DesktopSettings = { theme: "system", port: 18080, logLevel: "INFO", retention: "30 días" };
@@ -47,11 +52,74 @@ function common(state: State) {
   return `<div class="shared-status"><fieldset class="panel"><legend>Estado del Servidor</legend><div class="status-pill ${running ? "online" : "offline"}">◉ &nbsp;<strong>${running ? `ACTIVE / ${state.address}` : "Servidor detenido"}</strong></div><div class="status-details"><span>Uptime: <b>${uptime}</b></span><span>Peticiones: <b>—</b></span><span>Memoria: <b>—</b></span></div></fieldset><fieldset class="panel actions-panel"><legend>Acciones</legend><div class="action-grid"><button id="start" class="success" ${running ? "disabled" : ""}><span class="action-play">▶</span> Iniciar servidor</button><button id="stop" class="danger" ${running ? "" : "disabled"}><span class="action-stop">■</span> Detener servidor</button><button id="open-web">🌐 Abrir web</button><button id="show-logs">▤ Ver logs</button></div></fieldset></div>`;
 }
 function dashboard(s: State) {
-  const live = s.status === "running" ? `${s.message}\n[INFO] Servidor ANILang preparado en ${s.address}\n[INFO] Escuchando nuevas conexiones...` : "";
-  return `<fieldset class="panel configuration"><legend>Configuración</legend><div class="config-row"><label>Document root</label><input id="document-root" value="${s.document_root}" readonly><button id="pick-document-root">📁 Explorar...</button></div><div class="config-row"><label>Host</label><select><option>127.0.0.1 (localhost)</option></select><label class="short-label">Puerto</label><input id="server-port" class="port" type="number" min="1" max="65535" value="${settingsState.port}"><button id="apply-server-port">⚙</button></div><div class="config-row"><label>Límite de memoria</label><select><option>512 MB</option></select><label class="engine-label">ANILang Engine</label><select><option>v1.2.4 (Stable)</option></select><button>⚙</button></div></fieldset><fieldset class="panel console-panel"><legend>Consola / Logs en vivo</legend><pre class="console">${live}</pre></fieldset>`;
+  const live = "";
+  const engine = binaryInfo?.version || (binaryError ? "No detectado" : "Detectando...");
+  return `<fieldset class="panel configuration"><legend>Configuración</legend><div class="config-row"><label>Document root</label><input id="document-root" value="" readonly><button id="pick-document-root">📁 Explorar...</button></div><div class="config-row"><label>Host</label><select><option>127.0.0.1 (localhost)</option></select><label class="short-label">Puerto</label><input id="server-port" class="port" type="number" min="1" max="65535" value="${settingsState.port}"><button id="apply-server-port">⚙</button></div><div class="config-row"><label>Límite de memoria</label><select><option>512 MB</option></select><label class="engine-label">ANILang Engine</label><select><option>${engine}</option></select><button>⚙</button></div>${binaryError ? `<div class="binary-warning" role="status">ANILang no está disponible: ${binaryError}</div>` : ""}</fieldset><fieldset class="panel console-panel"><legend>Consola / Logs en vivo</legend><pre class="console">${live}</pre></fieldset>`;
 }
 function projects() {
-  return `<section class="view-card projects-view"><div class="view-heading"><h2>Proyectos recientes</h2><button class="primary-action"><i class="ico plus"></i>Nuevo proyecto</button></div>${["ANILang Website", "Demo Arrays", "API HTTP Local"].map((p, i) => `<article class="project-row"><div class="project-icon folder-code"></div><div class="project-info"><h3>${p}</h3><span><i class="ico clock"></i>Último uso: ${i ? "ayer" : "hace 2 minutos"}</span><em>● Servidor detenido</em></div><div class="project-actions"><button><i class="ico folder"></i>Abrir proyecto</button><button><i class="ico play"></i>Iniciar servidor</button><button><i class="ico terminal"></i>Abrir terminal</button><button class="delete" aria-label="Eliminar proyecto" title="Eliminar proyecto"><i class="ico trash"></i></button></div></article>`).join("")}</section>`;
+  const lastProject = last(localStorage);
+  const lastName = lastProject?.path.split(/[\\/]/).pop();
+  return `<section class="view-card projects-view">
+    <div class="view-heading"><h2>Proyectos recientes</h2>
+      <button data-project="add">Añadir carpeta</button>
+      <button data-project="new" class="primary-action"><i class="ico plus"></i>Nuevo proyecto</button>
+    </div>${lastName ? `<p class="last-profile" role="status">Último proyecto utilizado: <strong>${lastName}</strong></p>` : ""}<div id="recent-list"></div></section>`;
+}
+
+function wireProjects(s: State) {
+  const list = document.querySelector<HTMLElement>("#recent-list");
+  if (!list) return;
+  const items = recent(localStorage);
+  if (!items.length) list.textContent = "Añade una carpeta existente o elige una plantilla para empezar.";
+  for (const [index, item] of items.entries()) {
+    const row = document.createElement("article");
+    row.className = "project-row";
+    row.dataset.index = String(index);
+    const active = s.document_root === item.root && s.status === "running";
+    row.innerHTML = `<div class="project-icon folder-code"></div>
+      <div class="project-info"><h3></h3><span></span><em></em></div>
+      <div class="project-actions">
+        <button data-project="open"><i class="ico folder"></i>Abrir proyecto</button>
+        <button data-project="start" ${s.status === "running" ? "disabled" : ""}><i class="ico play"></i>Iniciar servidor</button>
+        <button data-project="terminal"><i class="ico terminal"></i>Abrir terminal</button>
+        <button data-project="remove" class="delete" title="Quitar de recientes" aria-label="Quitar de recientes"><i class="ico trash"></i></button>
+      </div>`;
+    row.title = item.path;
+    row.querySelector("h3")!.textContent = item.path.split(/[\\/]/).pop() || item.path;
+    row.querySelector("span")!.textContent = "Último uso: " + new Date(item.used).toLocaleString("es-ES");
+    row.querySelector("em")!.textContent = (active ? "● En ejecución" : "○ Detenido") + (item.manifest ? " · anilang.toml" : "");
+    list.append(row);
+  }
+  let busy = false;
+  list.parentElement!.onclick = async event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>("[data-project]");
+    if (!button || busy) return;
+    const action = button.dataset.project;
+    if (action === "new") { tab = "templates"; render(s); return; }
+    busy = true;
+    try {
+      const item = items[Number(button.closest<HTMLElement>("article")?.dataset.index)];
+      if (action === "remove") {
+        remember(localStorage, item, true);
+      } else {
+        const path = action === "add" ? await invoke<string | null>("select_folder") : item.path;
+        if (!path) return;
+        const project = await invoke<Project>("inspect_project", {path});
+        if (action === "start") {
+          await invoke("set_document_root", {path: project.root});
+          await invoke("start_server");
+        } else if (action === "open") {
+          if (s.status !== "running") await invoke("set_document_root", {path: project.root});
+          await invoke("explore_project", {path, terminal: false});
+        } else if (action !== "add") {
+          await invoke("explore_project", {path, terminal: action === "terminal"});
+        }
+        remember(localStorage, project);
+      }
+      await refresh();
+    } catch (error) { showError(error); }
+    finally { busy = false; }
+  };
 }
 const templateData: Record<string, { description: string; structure: string }> = {
   "Proyecto vacío": { description: "Estructura mínima inicial", structure: "mi-proyecto/\n├── anilang.toml\n└── README.md" },
@@ -83,19 +151,55 @@ function examples() {
   const first = exampleData[names[0]];
   return `<section class="examples-layout"><aside class="view-card categories"><div class="view-heading"><h2>Categorías</h2><input id="example-search" placeholder="Buscar..."></div>${names.map((x, i) => `<button class="category ${i === 0 ? "selected" : ""}" data-category="${x}" data-file="${exampleData[x].file}">‹› &nbsp;${x}</button>`).join("")}</aside><section class="view-card example-detail"><div class="view-heading"><div><h2 id="example-title">Ejemplo: ${first.title}</h2><p id="example-description">${first.description}</p></div><div><button id="check-example">✓ Check</button><button id="copy-example">▣ Copy</button><button id="open-example">↗ Open</button><button class="success" data-example="${first.file}">▷ Run</button></div></div><pre id="example-code" class="code-block">${first.code}</pre><h2>Salida / Output</h2><pre id="example-output" class="console"></pre></section></section>`;
 }
-function logs(s: State) {
-  const live = s.status === "running" ? `${s.message}\n[INFO] Servidor activo en ${s.address}` : "";
-  return `<section class="view-card logs-view"><div class="view-heading"><h2>Consola de eventos y logs en tiempo real</h2><input id="log-search" placeholder="⌕ Buscar logs..."></div><div class="filters"><button class="selected">Todos (142)</button><button>Info (84)</button><button>Warning (3)</button><button>Error (1)</button><button>HTTP (54)</button><button id="clear-logs">Limpiar</button><button>Auto-scroll</button><button>Exportar</button></div><pre id="log-output" class="console large">${live}</pre></section>`;
+const levels = ["Todos", "Info", "Warning", "Error", "HTTP"];
+function logs() {
+  return `<section class="view-card logs-view"><div class="view-heading"><h2>Consola del servidor</h2><select id="origin" aria-label="Origen"><option value="">Ambos canales</option><option>stdout</option><option>stderr</option></select><input id="log-search" placeholder="Buscar logs..."></div><div class="filters">${levels.map(level => `<button data-level="${level}">${level}</button>`).join("")}<button id="clear-logs">Limpiar</button><button id="auto">Auto-scroll</button><button id="copy-log">Copiar</button><button id="export-log">Exportar</button></div><pre id="log-output" class="console large"></pre></section>`;
+}
+
+let generation = 0;
+async function updateLogs(clear = false) {
+  const output = document.querySelector<HTMLElement>("#log-output, .console-panel pre");
+  if (!output) return;
+  const id = ++generation;
+  const events = await invoke<[number,string,string][]>("server_logs", {clear});
+  if (id !== generation || !output.isConnected) return;
+  const query = document.querySelector<HTMLInputElement>("#log-search")?.value.toLowerCase();
+  const origin = document.querySelector<HTMLSelectElement>("#origin")?.value;
+  const selected = output.dataset.level || "Todos";
+  const counts = new Map<string,number>();
+  const lines = [];
+  for (const [time, channel, message] of events) {
+    if (origin && origin !== channel) continue;
+    const line = `[${new Date(time).toLocaleTimeString("es-ES")}] [${channel}] ${message}`;
+    if (query && !line.toLowerCase().includes(query)) continue;
+    const level = /\b(error|fatal|panic)\b/i.test(message) ? "Error"
+      : /\bwarn(ing)?\b/i.test(message) ? "Warning"
+      : /\b(HTTP|GET|POST|PUT|DELETE|PATCH|HEAD)\b/.test(message) ? "HTTP" : "Info";
+    for (const key of ["Todos",level]) counts.set(key,(counts.get(key) || 0)+1);
+    if (selected === "Todos" || selected === level) lines.push(line);
+  }
+  document.querySelectorAll<HTMLButtonElement>("[data-level]").forEach(button => {
+    const name = button.dataset.level!;
+    button.textContent = `${name} (${counts.get(name) || 0})`;
+    button.classList.toggle("selected",name === selected);
+  });
+  const content = lines.join("\n");
+  if (output.textContent !== content) {
+    output.textContent = content;
+    if (output.dataset.paused !== "yes") output.scrollTop = output.scrollHeight;
+  }
 }
 function settings() {
   return `<section class="view-card settings-view"><h2>Configuración de la aplicación</h2><div class="settings-grid"><section><h3>Tema y Red</h3><div class="setting-row"><label>Tema</label><select id="setting-theme"><option value="system" ${settingsState.theme === "system" ? "selected" : ""}>Automático del sistema</option><option value="light" ${settingsState.theme === "light" ? "selected" : ""}>Claro</option><option value="dark" ${settingsState.theme === "dark" ? "selected" : ""}>Oscuro</option></select></div><div class="setting-row"><label>Puerto por defecto</label><input id="setting-port" type="number" value="${settingsState.port}"></div><h3>Logs y Actualizaciones</h3><div class="setting-row"><label>Nivel de logs</label><select id="setting-level"><option ${settingsState.logLevel === "INFO" ? "selected" : ""}>INFO</option><option ${settingsState.logLevel === "WARNING" ? "selected" : ""}>WARNING</option><option ${settingsState.logLevel === "ERROR" ? "selected" : ""}>ERROR</option></select></div><div class="setting-row"><label>Retención de logs</label><select id="setting-retention"><option ${settingsState.retention === "30 días" ? "selected" : ""}>30 días</option><option>7 días</option><option>90 días</option></select></div><label class="check-row"><input type="checkbox"> Buscar actualizaciones automáticamente</label></section><section><h3>Rutas y Directorios</h3><div class="setting-row"><label>Binario de Anilang</label><input value="anilang"/><button><i class="ico folder"></i>Explorar...</button></div><div class="setting-row"><label>Directorio de proyectos</label><input value="./projects"/><button><i class="ico folder"></i>Explorar...</button></div><h3>Notificaciones</h3><label class="check-row"><input type="checkbox"> Mostrar notificaciones en la bandeja del sistema</label><fieldset class="shortcuts"><legend>Atajos de teclado</legend><div>Iniciar / Detener servidor: <b>Ctrl + S</b></div><div>Abrir web: <b>Ctrl + O</b></div><div>Ver logs: <b>Ctrl + L</b></div><div>Abrir ajustes: <b>Ctrl + ,</b></div></fieldset><div class="settings-actions"><button class="primary-action" id="save-settings">Guardar cambios</button><button id="cancel-settings">Cancelar</button></div></section></div></section>`;
 }
 function about() {
-  return `<section class="view-card about-view"><h2>Acerca de / About</h2><div class="about-grid"><section class="about-brand"><div class="about-identity"><img class="about-logo-image" src="/assets/branding/anilang-trans.png" alt="ANILang"><div><h1>ANILang Control Center</h1><p>Versión v1.0.0</p><p>ANILang CLI v0.4.2</p></div></div><p>Entorno de desarrollo local y panel de control para el lenguaje de programación ANILang. Administra servidores, proyectos, plantillas y ejemplos desde una única aplicación nativa.</p><p>El Control Center conecta la experiencia visual con el compilador, la máquina virtual, el motor de ejecución y el servidor HTTP de ANILang.</p><p>Licencia: Apache License 2.0<br>© 2026 Mario Ramos · ANILang Project</p></section><section class="system-info"><h3>Información del sistema y compilación</h3><div>Tecnología: <b>Rust + Tauri</b></div><div>Motor: <b>ANILang Engine v1.2.4 (Stable)</b></div><div>Arquitectura: <b>Native desktop build</b></div><div>Estado: <b>Listo para desarrollo</b></div><div>Runtime: <b>Compiler · Bytecode VM</b></div><div class="about-actions"><button><i class="ico book"></i>Documentación</button><button><i class="ico github"></i>Repositorio GitHub</button><button id="check-updates"><i class="ico refresh"></i>Buscar actualizaciones</button><button id="copy-system"><i class="ico copy"></i>Copiar info del sistema</button></div></section></div><div class="about-capabilities"><h3>Qué puedes hacer con ANILang</h3><div class="capability-grid"><div><b>Servidor local</b><span>Inicia y detén el servidor HTTP, abre el sitio y consulta su estado.</span></div><div><b>Proyectos</b><span>Organiza proyectos recientes y accede rápidamente a sus herramientas.</span></div><div><b>Plantillas</b><span>Crea una base para sitios web, APIs, arrays, funciones y clases.</span></div><div><b>Lenguaje y runtime</b><span>Prueba ejemplos, inspecciona logs y trabaja con el compilador nativo.</span></div></div></div></section>`;
+  const version = binaryInfo?.version || "No detectado";
+  const source = binaryInfo?.source || "No disponible";
+  return `<section class="view-card about-view"><h2>Acerca de / About</h2><div class="about-grid"><section class="about-brand"><div class="about-identity"><img class="about-logo-image" src="/assets/branding/anilang-trans.png" alt="ANILang"><div><h1>ANILang Control Center</h1><p>Versión v1.0.0</p><p>ANILang CLI ${version}</p></div></div><p>Entorno de desarrollo local y panel de control para el lenguaje de programación ANILang. Administra servidores, proyectos, plantillas y ejemplos desde una única aplicación nativa.</p><p>El Control Center conecta la experiencia visual con el compilador, la máquina virtual, el motor de ejecución y el servidor HTTP de ANILang.</p><p>Licencia: Apache License 2.0<br>© 2026 Mario Ramos · ANILang Project</p></section><section class="system-info"><h3>Información del sistema y compilación</h3><div>Tecnología: <b>Rust + Tauri</b></div><div>Motor: <b>${version}</b></div><div>Origen: <b>${source}</b></div><div>Arquitectura: <b>Native desktop build</b></div><div>Estado: <b>${binaryInfo ? "Listo para desarrollo" : "Binario pendiente"}</b></div><div>Runtime: <b>Compiler · Bytecode VM</b></div><div class="about-actions"><button><i class="ico book"></i>Documentación</button><button><i class="ico github"></i>Repositorio GitHub</button><button id="check-updates"><i class="ico refresh"></i>Buscar actualizaciones</button><button id="copy-system"><i class="ico copy"></i>Copiar info del sistema</button></div></section></div><div class="about-capabilities"><h3>Qué puedes hacer con ANILang</h3><div class="capability-grid"><div><b>Servidor local</b><span>Inicia y detén el servidor HTTP, abre el sitio y consulta su estado.</span></div><div><b>Proyectos</b><span>Organiza proyectos recientes y accede rápidamente a sus herramientas.</span></div><div><b>Plantillas</b><span>Crea una base para sitios web, APIs, arrays, funciones y clases.</span></div><div><b>Lenguaje y runtime</b><span>Prueba ejemplos, inspecciona logs y trabaja con el compilador nativo.</span></div></div></div></section>`;
 }
 function render(s: State) {
   document.documentElement.dataset.theme = settingsState.theme;
-  app.innerHTML = `<div class="window-shell"><header class="titlebar" data-tauri-drag-region><img class="titlebar-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center - v1.2.0</strong><span class="window-actions"><button id="minimize">−</button><button id="maximize">□</button><button id="close">×</button></span></header><header class="app-header"><img class="header-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center</strong><span class="environment">Local Development Environment v1.2.0</span></header><main class="dashboard"><div id="ui-error" class="ui-error" hidden></div>${common(s)}<nav class="tabs">${tabs.map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}">${label}</button>`).join("")}</nav>${tab === "dashboard" ? dashboard(s) : tab === "projects" ? projects() : tab === "templates" ? templates() : tab === "examples" ? examples() : tab === "logs" ? logs(s) : tab === "settings" ? settings() : about()}</main><footer>Listo • Servidor ${s.status === "running" ? "ejecutándose" : "detenido"} en puerto 18080 • ANILang v1.2.4</footer></div>`;
+  app.innerHTML = `<div class="window-shell"><header class="titlebar" data-tauri-drag-region><img class="titlebar-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center - v1.2.0</strong><span class="window-actions"><button id="minimize">−</button><button id="maximize">□</button><button id="close">×</button></span></header><header class="app-header"><img class="header-logo-image" src="/assets/branding/anilang-icon.png" alt=""><strong>ANILang Control Center</strong><span class="environment">Local Development Environment v1.2.0</span></header><main class="dashboard"><div id="ui-error" class="ui-error" hidden></div>${common(s)}<nav class="tabs">${tabs.map(([id, label]) => `<button data-tab="${id}" class="${tab === id ? "active" : ""}">${label}</button>`).join("")}</nav>${tab === "dashboard" ? dashboard(s) : tab === "projects" ? projects() : tab === "templates" ? templates() : tab === "examples" ? examples() : tab === "logs" ? logs() : tab === "settings" ? settings() : about()}</main><footer>Listo • Servidor ${s.status === "running" ? "ejecutándose" : "detenido"} en puerto 18080 • ANILang v1.2.4</footer></div>`;
   wire(s);
   if (tab === "examples") void populateRealExamples();
 }
@@ -144,6 +248,9 @@ async function selectRealExample(button: HTMLButtonElement, file: string, label:
   }
 }
 function wire(s: State) {
+  wireProjects(s);
+  const rootField = document.querySelector<HTMLInputElement>("#document-root");
+  if (rootField) rootField.value = s.document_root;
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -220,54 +327,33 @@ function wire(s: State) {
       button.hidden = !button.dataset.category?.toLowerCase().includes(query);
     });
   });
-  document.querySelectorAll<HTMLButtonElement>(".filters button").forEach(
-    (b) =>
-      (b.onclick = () => {
-        if (
-          !["Limpiar", "Auto-scroll", "Exportar"].includes(
-            b.textContent?.trim() || "",
-          )
-        ) {
-          document
-            .querySelectorAll(".filters button")
-            .forEach((x) => x.classList.remove("selected"));
-          b.classList.add("selected");
-        }
-      }),
-  );
   const output = document.querySelector<HTMLElement>("#log-output");
-  const originalLogs = output?.textContent || "";
-  document
-    .querySelector<HTMLInputElement>("#log-search")
-    ?.addEventListener("input", (event) => {
-      const query = (event.target as HTMLInputElement).value.toLowerCase();
-      if (output)
-        output.textContent = originalLogs
-          .split("\n")
-          .filter((line) => !query || line.toLowerCase().includes(query))
-          .join("\n");
+  if (output) {
+    const sync = () => void updateLogs().catch(showError);
+    document.querySelector("#log-search")!.addEventListener("input",sync);
+    document.querySelector("#origin")!.addEventListener("change",sync);
+    document.querySelectorAll<HTMLButtonElement>("[data-level]").forEach(button => {
+      button.onclick = () => { output.dataset.level = button.dataset.level; sync(); };
     });
-  document
-    .querySelector<HTMLButtonElement>("#clear-logs")
-    ?.addEventListener("click", () => {
-      if (output) output.textContent = "[INFO] Consola limpiada.";
+    document.querySelector("#clear-logs")!.addEventListener("click", () => void updateLogs(true).catch(showError));
+    const auto = document.querySelector<HTMLButtonElement>("#auto")!;
+    auto.classList.add("selected");
+    auto.onclick = () => {
+      const active = auto.classList.toggle("selected");
+      output.dataset.paused = active ? "no" : "yes";
+      if (active) output.scrollTop = output.scrollHeight;
+    };
+    document.querySelector("#copy-log")!.addEventListener("click", () =>
+      navigator.clipboard.writeText(output.textContent || "").catch(showError));
+    document.querySelector("#export-log")!.addEventListener("click", () => {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob([output.textContent || ""],{type:"text/plain"}));
+      link.download = "anilang.log";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href),1000);
     });
-  document
-    .querySelectorAll<HTMLButtonElement>(".filters button")
-    .forEach((button) =>
-      button.addEventListener("click", () => {
-        const label = button.textContent?.split(" ")[0] || "Todos";
-        if (!output || ["Limpiar", "Auto-scroll", "Exportar"].includes(label))
-          return;
-        output.textContent =
-          label === "Todos"
-            ? originalLogs
-            : originalLogs
-                .split("\n")
-                .filter((line) => line.includes(`[${label.toUpperCase()}]`))
-                .join("\n") || `[INFO] No hay eventos ${label}.`;
-      }),
-    );
+  }
+  void updateLogs().catch(showError);
   document.querySelectorAll<HTMLElement>(".template-card").forEach((card) =>
     card.addEventListener("click", () => {
       document
@@ -281,13 +367,23 @@ function wire(s: State) {
   );
   document
     .querySelector<HTMLButtonElement>("#create-project")
-    ?.addEventListener("click", () => {
-      tab = "logs";
-      render({
-        ...s,
-        message: `${s.message}\n[INFO] Plantilla seleccionada: ${document.querySelector<HTMLElement>(".template-card.selected")?.dataset.template || "Proyecto vacío"}\n[INFO] Preparado para crear un nuevo proyecto.`,
+      ?.addEventListener("click", async () => {
+        const template = document.querySelector<HTMLElement>(".template-card.selected")?.dataset.template || "Proyecto vacío";
+        const name = window.prompt("Nombre del proyecto", "mi-proyecto")?.trim();
+        if (!name) return;
+        try {
+          const destination = await invoke<string | null>("select_folder");
+          if (!destination) return;
+          const project = await invoke<Project>("create_project", { template, name, destination });
+          remember(localStorage, project);
+          if (s.status !== "running") await invoke("set_document_root", { path: project.root });
+          await refresh();
+          tab = "projects";
+          render(s);
+        } catch (error) {
+          showError(error);
+        }
       });
-    });
   document
     .querySelector<HTMLButtonElement>(
       ".example-detail .view-heading button:first-child",
@@ -370,9 +466,17 @@ function wire(s: State) {
     });
 }
 async function refresh() {
-  render(await invoke<State>("runtime_state"));
+  const state = await invoke<State>("runtime_state");
+  render(state);
+  if (!binaryInfo && !binaryError && !binaryProbe) {
+    binaryProbe = invoke<BinaryInfo>("detect_anilang")
+      .then((info) => { binaryInfo = info; })
+      .catch((error) => { binaryError = String(error); })
+      .finally(() => { binaryProbe = null; render(state); });
+  }
 }
 refresh();
 window.setInterval(() => {
   if (tab === "dashboard") void refresh();
+  if (tab === "logs") void updateLogs().catch(showError);
 }, 1000);
