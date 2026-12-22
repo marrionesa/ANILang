@@ -1,9 +1,9 @@
-import { last, recent, remember, type Project } from "./recent";
+import { last, recent, remember, togglePinned, type Project } from "./recent";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import "./style.css";
 type State = {
-  status: "stopped" | "running";
+  status: "stopped" | "starting" | "running" | "stopping" | "failed";
   address: string;
   document_root: string;
   message: string;
@@ -48,13 +48,15 @@ const exampleFiles: Record<string, string> = {
 };
 function common(state: State) {
   const running = state.status === "running";
+  const transitional = state.status === "starting" || state.status === "stopping";
+  const statusLabel = state.status === "running" ? `ACTIVE / ${state.address}` : state.status === "starting" ? "Iniciando servidor" : state.status === "stopping" ? "Deteniendo servidor" : state.status === "failed" ? "Error del servidor" : "Servidor detenido";
   const uptime = state.uptime_seconds == null ? "—" : `${Math.floor(state.uptime_seconds / 3600).toString().padStart(2, "0")}h ${Math.floor((state.uptime_seconds % 3600) / 60).toString().padStart(2, "0")}m ${String(state.uptime_seconds % 60).padStart(2, "0")}s`;
-  return `<div class="shared-status"><fieldset class="panel"><legend>Estado del Servidor</legend><div class="status-pill ${running ? "online" : "offline"}">◉ &nbsp;<strong>${running ? `ACTIVE / ${state.address}` : "Servidor detenido"}</strong></div><div class="status-details"><span>Uptime: <b>${uptime}</b></span><span>Peticiones: <b>—</b></span><span>Memoria: <b>—</b></span></div></fieldset><fieldset class="panel actions-panel"><legend>Acciones</legend><div class="action-grid"><button id="start" class="success" ${running ? "disabled" : ""}><span class="action-play">▶</span> Iniciar servidor</button><button id="stop" class="danger" ${running ? "" : "disabled"}><span class="action-stop">■</span> Detener servidor</button><button id="open-web">🌐 Abrir web</button><button id="show-logs">▤ Ver logs</button></div></fieldset></div>`;
+  return `<div class="shared-status"><fieldset class="panel"><legend>Estado del Servidor</legend><div class="status-pill ${running ? "online" : "offline"}">◉ &nbsp;<strong>${statusLabel}</strong></div><div class="status-details"><span>Uptime: <b>${uptime}</b></span><span>Peticiones: <b>—</b></span><span>Memoria: <b>—</b></span></div></fieldset><fieldset class="panel actions-panel"><legend>Acciones</legend><div class="action-grid"><button id="start" class="success" ${running || transitional ? "disabled" : ""}><span class="action-play">▶</span> Iniciar servidor</button><button id="stop" class="danger" ${running && !transitional ? "" : "disabled"}><span class="action-stop">■</span> Detener servidor</button><button id="open-web" ${running ? "" : "disabled"}>🌐 Abrir web</button><button id="show-logs">▤ Ver logs</button></div></fieldset></div>`;
 }
 function dashboard(s: State) {
   const live = "";
   const engine = binaryInfo?.version || (binaryError ? "No detectado" : "Detectando...");
-  return `<fieldset class="panel configuration"><legend>Configuración</legend><div class="config-row"><label>Document root</label><input id="document-root" value="" readonly><button id="pick-document-root">📁 Explorar...</button></div><div class="config-row"><label>Host</label><select><option>127.0.0.1 (localhost)</option></select><label class="short-label">Puerto</label><input id="server-port" class="port" type="number" min="1" max="65535" value="${settingsState.port}"><button id="apply-server-port">⚙</button></div><div class="config-row"><label>Límite de memoria</label><select><option>512 MB</option></select><label class="engine-label">ANILang Engine</label><select><option>${engine}</option></select><button>⚙</button></div>${binaryError ? `<div class="binary-warning" role="status">ANILang no está disponible: ${binaryError}</div>` : ""}</fieldset><fieldset class="panel console-panel"><legend>Consola / Logs en vivo</legend><pre class="console">${live}</pre></fieldset>`;
+  return `<fieldset class="panel configuration"><legend>Configuración</legend><div class="config-row"><label>Document root</label><input id="document-root" value="" readonly><button id="pick-document-root">📁 Explorar...</button></div><div class="config-row"><label>Host</label><select><option>127.0.0.1 (localhost)</option></select><label class="short-label">Puerto</label><input id="server-port" class="port" type="number" min="1" max="65535" value="${settingsState.port}"><button id="apply-server-port">⚙</button></div><div class="config-row"><label>Límite de memoria</label><select><option>512 MB</option></select><label class="engine-label">ANILang Engine</label><select><option>${engine}</option></select><button>⚙</button></div>${binaryError ? `<div class="binary-warning" role="status">ANILang no está disponible: ${binaryError}</div>` : ""}</fieldset><fieldset class="panel console-panel"><legend>Consola / Logs en vivo</legend><div class="console-toolbar"><button id="check-dashboard-example">✓ Comprobar ejemplo</button><button id="run-dashboard-example">▷ Ejecutar ejemplo</button><span>variables.php</span></div><pre id="dashboard-console" class="console">${live}</pre></fieldset>`;
 }
 function projects() {
   const lastProject = last(localStorage);
@@ -81,7 +83,10 @@ function wireProjects(s: State) {
       <div class="project-actions">
         <button data-project="open"><i class="ico folder"></i>Abrir proyecto</button>
         <button data-project="start" ${s.status === "running" ? "disabled" : ""}><i class="ico play"></i>Iniciar servidor</button>
+        <button data-project="run"><i class="ico play"></i>Ejecutar</button>
         <button data-project="terminal"><i class="ico terminal"></i>Abrir terminal</button>
+        <button data-project="check" title="Comprobar sintaxis"><i class="ico check"></i>Check</button>
+        <button data-project="pin" class="pin" title="Fijar proyecto" aria-label="Fijar proyecto"><i class="ico pin"></i></button>
         <button data-project="remove" class="delete" title="Quitar de recientes" aria-label="Quitar de recientes"><i class="ico trash"></i></button>
       </div>`;
     row.title = item.path;
@@ -99,6 +104,11 @@ function wireProjects(s: State) {
     busy = true;
     try {
       const item = items[Number(button.closest<HTMLElement>("article")?.dataset.index)];
+      if (action === "pin") {
+        togglePinned(localStorage, item.path);
+        render(s);
+        return;
+      }
       if (action === "remove") {
         remember(localStorage, item, true);
       } else {
@@ -111,6 +121,12 @@ function wireProjects(s: State) {
         } else if (action === "open") {
           if (s.status !== "running") await invoke("set_document_root", {path: project.root});
           await invoke("explore_project", {path, terminal: false});
+        } else if (action === "check") {
+          const result = await invoke<{output: string; success: boolean}>("check_project", {path});
+          showNotice(result.success ? `Check correcto: ${result.output.trim()}` : result.output.trim(), !result.success);
+        } else if (action === "run") {
+          const result = await invoke<{output: string; success: boolean; exit_code: number | null; duration_ms: number}>("run_project", {path});
+          showNotice(`[RUN] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${result.output}`, !result.success);
         } else if (action !== "add") {
           await invoke("explore_project", {path, terminal: action === "terminal"});
         }
@@ -149,7 +165,7 @@ const exampleData: Record<string, { title: string; description: string; file: st
 function examples() {
   const names = Object.keys(exampleData);
   const first = exampleData[names[0]];
-  return `<section class="examples-layout"><aside class="view-card categories"><div class="view-heading"><h2>Categorías</h2><input id="example-search" placeholder="Buscar..."></div>${names.map((x, i) => `<button class="category ${i === 0 ? "selected" : ""}" data-category="${x}" data-file="${exampleData[x].file}">‹› &nbsp;${x}</button>`).join("")}</aside><section class="view-card example-detail"><div class="view-heading"><div><h2 id="example-title">Ejemplo: ${first.title}</h2><p id="example-description">${first.description}</p></div><div><button id="check-example">✓ Check</button><button id="copy-example">▣ Copy</button><button id="open-example">↗ Open</button><button class="success" data-example="${first.file}">▷ Run</button></div></div><pre id="example-code" class="code-block">${first.code}</pre><h2>Salida / Output</h2><pre id="example-output" class="console"></pre></section></section>`;
+  return `<section class="examples-layout"><aside class="view-card categories"><div class="view-heading"><h2>Categorías</h2><input id="example-search" placeholder="Buscar..."></div>${names.map((x, i) => `<button class="category ${i === 0 ? "selected" : ""}" data-category="${x}" data-file="${exampleData[x].file}">‹› &nbsp;${x}</button>`).join("")}</aside><section class="view-card example-detail"><div class="view-heading"><div><h2 id="example-title">Ejemplo: ${first.title}</h2><p id="example-description">${first.description}</p></div><div><button id="check-example">✓ Check</button><button id="compile-example">⚙ Compile</button><button id="test-example">✓ Test</button><button id="copy-example">▣ Copy</button><button id="open-example">↗ Open</button><button id="run-example" class="success" data-example="${first.file}">▷ Run</button></div></div><pre id="example-code" class="code-block">${first.code}</pre><h2>Salida / Output</h2><pre id="example-output" class="console"></pre></section></section>`;
 }
 const levels = ["Todos", "Info", "Warning", "Error", "HTTP"];
 function logs() {
@@ -190,7 +206,7 @@ async function updateLogs(clear = false) {
   }
 }
 function settings() {
-  return `<section class="view-card settings-view"><h2>Configuración de la aplicación</h2><div class="settings-grid"><section><h3>Tema y Red</h3><div class="setting-row"><label>Tema</label><select id="setting-theme"><option value="system" ${settingsState.theme === "system" ? "selected" : ""}>Automático del sistema</option><option value="light" ${settingsState.theme === "light" ? "selected" : ""}>Claro</option><option value="dark" ${settingsState.theme === "dark" ? "selected" : ""}>Oscuro</option></select></div><div class="setting-row"><label>Puerto por defecto</label><input id="setting-port" type="number" value="${settingsState.port}"></div><h3>Logs y Actualizaciones</h3><div class="setting-row"><label>Nivel de logs</label><select id="setting-level"><option ${settingsState.logLevel === "INFO" ? "selected" : ""}>INFO</option><option ${settingsState.logLevel === "WARNING" ? "selected" : ""}>WARNING</option><option ${settingsState.logLevel === "ERROR" ? "selected" : ""}>ERROR</option></select></div><div class="setting-row"><label>Retención de logs</label><select id="setting-retention"><option ${settingsState.retention === "30 días" ? "selected" : ""}>30 días</option><option>7 días</option><option>90 días</option></select></div><label class="check-row"><input type="checkbox"> Buscar actualizaciones automáticamente</label></section><section><h3>Rutas y Directorios</h3><div class="setting-row"><label>Binario de Anilang</label><input value="anilang"/><button><i class="ico folder"></i>Explorar...</button></div><div class="setting-row"><label>Directorio de proyectos</label><input value="./projects"/><button><i class="ico folder"></i>Explorar...</button></div><h3>Notificaciones</h3><label class="check-row"><input type="checkbox"> Mostrar notificaciones en la bandeja del sistema</label><fieldset class="shortcuts"><legend>Atajos de teclado</legend><div>Iniciar / Detener servidor: <b>Ctrl + S</b></div><div>Abrir web: <b>Ctrl + O</b></div><div>Ver logs: <b>Ctrl + L</b></div><div>Abrir ajustes: <b>Ctrl + ,</b></div></fieldset><div class="settings-actions"><button class="primary-action" id="save-settings">Guardar cambios</button><button id="cancel-settings">Cancelar</button></div></section></div></section>`;
+  return `<section class="view-card settings-view"><h2>Configuración de la aplicación</h2><div class="settings-grid"><section><h3>Tema y Red</h3><div class="setting-row"><label>Tema</label><select id="setting-theme"><option value="system" ${settingsState.theme === "system" ? "selected" : ""}>Automático del sistema</option><option value="light" ${settingsState.theme === "light" ? "selected" : ""}>Claro</option><option value="dark" ${settingsState.theme === "dark" ? "selected" : ""}>Oscuro</option></select></div><div class="setting-row"><label>Puerto por defecto</label><input id="setting-port" type="number" value="${settingsState.port}"></div><h3>Logs y Actualizaciones</h3><div class="setting-row"><label>Nivel de logs</label><select id="setting-level"><option ${settingsState.logLevel === "INFO" ? "selected" : ""}>INFO</option><option ${settingsState.logLevel === "WARNING" ? "selected" : ""}>WARNING</option><option ${settingsState.logLevel === "ERROR" ? "selected" : ""}>ERROR</option></select></div><div class="setting-row"><label>Retención de logs</label><select id="setting-retention"><option ${settingsState.retention === "30 días" ? "selected" : ""}>30 días</option><option>7 días</option><option>90 días</option></select></div><label class="check-row"><input type="checkbox"> Buscar actualizaciones automáticamente</label></section><section><h3>Rutas y Directorios</h3><div class="setting-row"><label>Binario de Anilang</label><input id="setting-executable" value="anilang"/><button><i class="ico folder"></i>Explorar...</button></div><div class="setting-row"><label>Directorio de proyectos</label><input value="./projects"/><button><i class="ico folder"></i>Explorar...</button></div><h3>Notificaciones</h3><label class="check-row"><input type="checkbox"> Mostrar notificaciones en la bandeja del sistema</label><fieldset class="shortcuts"><legend>Atajos de teclado</legend><div>Iniciar / Detener servidor: <b>Ctrl + S</b></div><div>Abrir web: <b>Ctrl + O</b></div><div>Ver logs: <b>Ctrl + L</b></div><div>Abrir ajustes: <b>Ctrl + ,</b></div></fieldset><div class="settings-actions"><button class="primary-action" id="save-settings">Guardar cambios</button><button id="cancel-settings">Cancelar</button></div></section></div></section>`;
 }
 function about() {
   const version = binaryInfo?.version || "No detectado";
@@ -204,10 +220,14 @@ function render(s: State) {
   if (tab === "examples") void populateRealExamples();
 }
 function showError(error: unknown) {
+  showNotice(String(error), true);
+}
+function showNotice(message: string, isError = false) {
   const banner = document.querySelector<HTMLElement>("#ui-error");
   if (!banner) return;
   banner.hidden = false;
-  banner.innerHTML = `<strong>Error:</strong> ${String(error)} <button aria-label="Cerrar error">×</button>`;
+  banner.classList.toggle("success", !isError);
+  banner.innerHTML = `${isError ? "<strong>Error:</strong> " : ""}${message} <button aria-label="Cerrar mensaje">×</button>`;
   banner.querySelector("button")?.addEventListener("click", () => { banner.hidden = true; });
 }
 async function populateRealExamples() {
@@ -241,7 +261,7 @@ async function selectRealExample(button: HTMLButtonElement, file: string, label:
     document.querySelector<HTMLElement>("#example-description")!.textContent = `Ejemplo ejecutable del catálogo oficial (${file}).`;
     document.querySelector<HTMLElement>("#example-code")!.textContent = code;
     document.querySelector<HTMLElement>("#example-output")!.textContent = "";
-    const run = document.querySelector<HTMLButtonElement>(".example-detail .view-heading button:last-child");
+    const run = document.querySelector<HTMLButtonElement>("#run-example");
     if (run) run.dataset.example = file;
   } catch (error) {
     console.error("Could not read example", error);
@@ -272,7 +292,10 @@ function wire(s: State) {
   });
   document.querySelector<HTMLButtonElement>("#apply-server-port")?.addEventListener("click", async () => {
     const port = Number(document.querySelector<HTMLInputElement>("#server-port")?.value);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return;
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      showError("El puerto debe ser un número entero entre 1 y 65535.");
+      return;
+    }
     try {
       await invoke("set_port", { port });
       settingsState = { ...settingsState, port };
@@ -280,8 +303,17 @@ function wire(s: State) {
       await refresh();
     } catch (error) { showError(error); }
   });
-  document.querySelector<HTMLButtonElement>("#save-settings")?.addEventListener("click", () => {
-    settingsState = { theme: (document.querySelector<HTMLSelectElement>("#setting-theme")?.value || "system") as DesktopSettings["theme"], port: Number(document.querySelector<HTMLInputElement>("#setting-port")?.value || 18080), logLevel: document.querySelector<HTMLSelectElement>("#setting-level")?.value || "INFO", retention: document.querySelector<HTMLSelectElement>("#setting-retention")?.value || "30 días" };
+  document.querySelector<HTMLButtonElement>("#save-settings")?.addEventListener("click", async () => {
+    const executable = document.querySelector<HTMLInputElement>("#setting-executable")?.value.trim();
+    const port = Number(document.querySelector<HTMLInputElement>("#setting-port")?.value || 18080);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      showError("El puerto debe ser un número entero entre 1 y 65535.");
+      return;
+    }
+    if (executable) {
+      try { await invoke("set_executable", { path: executable }); } catch (error) { showError(error); return; }
+    }
+    settingsState = { theme: (document.querySelector<HTMLSelectElement>("#setting-theme")?.value || "system") as DesktopSettings["theme"], port, logLevel: document.querySelector<HTMLSelectElement>("#setting-level")?.value || "INFO", retention: document.querySelector<HTMLSelectElement>("#setting-retention")?.value || "30 días" };
     saveSettings(settingsState);
     tab = "dashboard";
     render(s);
@@ -314,9 +346,7 @@ function wire(s: State) {
         if (description) description.textContent = data.description;
         if (code) code.textContent = data.code;
         if (output) output.textContent = "";
-        const run = document.querySelector<HTMLButtonElement>(
-          ".example-detail .view-heading button:last-child",
-        );
+        const run = document.querySelector<HTMLButtonElement>("#run-example");
         if (run)
           run.dataset.example = data.file;
       }),
@@ -384,25 +414,22 @@ function wire(s: State) {
           showError(error);
         }
       });
-  document
-    .querySelector<HTMLButtonElement>(
-      ".example-detail .view-heading button:first-child",
-    )
-    ?.addEventListener("click", async () => {
-      try {
-        const button = document.querySelector<HTMLButtonElement>(
-          ".example-detail .view-heading button:last-child",
-        );
-        const result = await invoke<ExampleResult>("run_example", {
-          name: button?.dataset.example || "variables.php",
-          checkOnly: true,
-        });
-        const output = document.querySelector<HTMLElement>("#example-output");
-        if (output) output.textContent = `[CHECK] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${result.output}`;
-      } catch (error) {
-        console.error("Example check failed", error);
-      }
-    });
+  const executeExample = async (operation: "run" | "check" | "compile" | "test") => {
+    const button = document.querySelector<HTMLButtonElement>("#run-example");
+    const name = button?.dataset.example || "variables.php";
+    try {
+      const result = operation === "run" || operation === "check"
+        ? await invoke<ExampleResult>("run_example", { name, checkOnly: operation === "check" })
+        : await invoke<ExampleResult>("run_cli_operation", { operation, name });
+      const output = document.querySelector<HTMLElement>("#example-output");
+      if (output) output.textContent = `[${operation.toUpperCase()}] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${result.output}`;
+    } catch (error) {
+      showError(error);
+    }
+  };
+  document.querySelector<HTMLButtonElement>("#check-example")?.addEventListener("click", () => void executeExample("check"));
+  document.querySelector<HTMLButtonElement>("#compile-example")?.addEventListener("click", () => void executeExample("compile"));
+  document.querySelector<HTMLButtonElement>("#test-example")?.addEventListener("click", () => void executeExample("test"));
   document.querySelector<HTMLButtonElement>("#copy-example")?.addEventListener("click", async (event) => {
     const code = document.querySelector<HTMLElement>("#example-code")?.textContent || "";
     await navigator.clipboard?.writeText(code);
@@ -410,29 +437,11 @@ function wire(s: State) {
     window.setTimeout(() => ((event.currentTarget as HTMLButtonElement).textContent = "▣ Copy"), 1200);
   });
   document.querySelector<HTMLButtonElement>("#open-example")?.addEventListener("click", async () => {
-    const run = document.querySelector<HTMLButtonElement>(".example-detail .view-heading button:last-child");
+    const run = document.querySelector<HTMLButtonElement>("#run-example");
     const name = run?.dataset.example || "variables.php";
     try { await invoke("open_example", { name }); } catch (error) { console.error("Could not open example", error); }
   });
-  document
-    .querySelector<HTMLButtonElement>(
-      ".example-detail .view-heading button:last-child",
-    )
-    ?.addEventListener("click", async () => {
-      try {
-        const button = document.querySelector<HTMLButtonElement>(
-          ".example-detail .view-heading button:last-child",
-        );
-        const result = await invoke<ExampleResult>("run_example", {
-          name: button?.dataset.example || "variables.php",
-          checkOnly: false,
-        });
-        const output = document.querySelector<HTMLElement>("#example-output");
-        if (output) output.textContent = `[RUN] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${result.output}`;
-      } catch (error) {
-        console.error("Example run failed", error);
-      }
-    });
+  document.querySelector<HTMLButtonElement>("#run-example")?.addEventListener("click", () => void executeExample("run"));
   document
     .querySelector<HTMLButtonElement>("#start")
     ?.addEventListener("click", async () => {
@@ -449,6 +458,27 @@ function wire(s: State) {
       tab = "logs";
       render(s);
     });
+  document
+    .querySelector<HTMLButtonElement>("#open-web")
+    ?.addEventListener("click", async () => {
+      try { await invoke("open_server_url"); } catch (error) { showError(error); }
+    });
+  const runDashboardExample = async (checkOnly: boolean, event: Event) => {
+    const button = event.currentTarget as HTMLButtonElement;
+    button.disabled = true;
+    try {
+      const result = await invoke<ExampleResult>("run_example", { name: "variables.php", checkOnly });
+      const output = document.querySelector<HTMLElement>("#dashboard-console");
+      const operation = checkOnly ? "CHECK" : "RUN";
+      if (output) output.textContent = `[${operation}] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${result.output}`;
+    } catch (error) {
+      showError(error);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  document.querySelector<HTMLButtonElement>("#check-dashboard-example")?.addEventListener("click", (event) => void runDashboardExample(true, event));
+  document.querySelector<HTMLButtonElement>("#run-dashboard-example")?.addEventListener("click", (event) => void runDashboardExample(false, event));
   document
     .querySelector<HTMLButtonElement>("#minimize")
     ?.addEventListener("click", () => getCurrentWindow().minimize());

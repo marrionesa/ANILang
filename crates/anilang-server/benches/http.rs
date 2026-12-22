@@ -1,5 +1,5 @@
 use anilang_server::{HttpMethod, HttpRequest, ServerConfig, execute_request};
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
 
 fn benchmark_http(c: &mut Criterion) {
     let root = std::env::temp_dir().join(format!("anilang-http-bench-{}", std::process::id()));
@@ -8,7 +8,7 @@ fn benchmark_http(c: &mut Criterion) {
     let config = ServerConfig::new(&root);
     c.bench_function("anilang_http_execute_request", |b| {
         b.iter(|| {
-            black_box(execute_request(
+            std::hint::black_box(execute_request(
                 &config,
                 HttpRequest {
                     method: HttpMethod::Get,
@@ -41,7 +41,7 @@ fn benchmark_http(c: &mut Criterion) {
                         .body
                     }));
                 }
-                black_box(
+                std::hint::black_box(
                     handles
                         .into_iter()
                         .map(|handle| handle.join().unwrap())

@@ -22,13 +22,15 @@ struct BinaryInfo {
     source: String,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 struct ExampleResult {
     output: String,
     exit_code: Option<i32>,
     duration_ms: u128,
     success: bool,
 }
+
+const ALLOWED_CLI_OPERATIONS: [&str; 4] = ["run", "check", "compile", "test"];
 
 #[tauri::command]
 fn server_logs(state: tauri::State<'_, AppState>, clear: bool) -> Vec<anilang_desktop::LogEntry> {
@@ -38,15 +40,17 @@ fn server_logs(state: tauri::State<'_, AppState>, clear: bool) -> Vec<anilang_de
 #[tauri::command]
 fn runtime_state(state: tauri::State<'_, AppState>) -> RuntimeState {
     let mut controller = state.0.lock().expect("desktop state lock");
-    let running = controller.status() == ServerStatus::Running;
+    let status = match controller.status() {
+        ServerStatus::Stopped => "stopped",
+        ServerStatus::Running => "running",
+    };
     RuntimeState {
-        status: if running { "running" } else { "stopped" },
+        status,
         address: controller.config().address(),
         document_root: controller.document_root().display().to_string(),
-        message: if running {
-            "Server is running."
-        } else {
-            "Ready to start the server."
+        message: match status {
+            "running" => "Server is running.",
+            _ => "Ready to start the server.",
         }
         .into(),
         uptime_seconds: controller.uptime_seconds(),
@@ -69,6 +73,39 @@ fn stop_server(state: tauri::State<'_, AppState>) -> Result<(), String> {
         .lock()
         .map_err(|_| "state lock poisoned".into())
         .and_then(|mut c| c.stop().map_err(|e| format!("{e:?}")))
+}
+
+#[tauri::command]
+fn open_server_url(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let address = state
+        .0
+        .lock()
+        .map_err(|_| "state lock poisoned".to_string())?
+        .config()
+        .address();
+    let url = format!("http://{address}");
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", "", &url]);
+        command
+    };
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = std::process::Command::new("open");
+        command.arg(&url);
+        command
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = std::process::Command::new("xdg-open");
+        command.arg(&url);
+        command
+    };
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -100,6 +137,19 @@ fn set_port(port: u16, state: tauri::State<'_, AppState>) -> Result<(), String> 
         .lock()
         .map_err(|_| "state lock poisoned".to_string())?
         .set_port(port)
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[tauri::command]
+fn set_executable(path: String, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    if path.trim().is_empty() {
+        return Err("executable cannot be empty".into());
+    }
+    state
+        .0
+        .lock()
+        .map_err(|_| "state lock poisoned".to_string())?
+        .set_executable(std::path::PathBuf::from(path))
         .map_err(|error| format!("{error:?}"))
 }
 
@@ -144,6 +194,15 @@ fn detect_anilang() -> Result<BinaryInfo, String> {
     )
 }
 
+fn anilang_command() -> Result<std::path::PathBuf, String> {
+    let binary = detect_anilang()?;
+    if binary.source == "PATH" {
+        Ok(std::path::PathBuf::from("anilang"))
+    } else {
+        Ok(std::path::PathBuf::from(binary.path))
+    }
+}
+
 #[tauri::command]
 async fn select_folder() -> Option<String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -180,7 +239,7 @@ fn read_example(name: String) -> Result<String, String> {
     }
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples")
-        .join(&name);
+        .join(name);
     std::fs::read_to_string(example).map_err(|error| error.to_string())
 }
 
@@ -191,7 +250,7 @@ fn open_example(name: String) -> Result<(), String> {
     }
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples")
-        .join(&name);
+        .join(name);
     if !example.is_file() {
         return Err("example not found".into());
     }
@@ -224,22 +283,35 @@ fn open_example(name: String) -> Result<(), String> {
 
 #[tauri::command]
 fn run_example(name: String, check_only: bool) -> Result<ExampleResult, String> {
+    let command = if check_only { "check" } else { "run" };
+    run_native_example(command, &name)
+}
+
+#[tauri::command]
+fn run_cli_operation(operation: String, name: String) -> Result<ExampleResult, String> {
+    if !ALLOWED_CLI_OPERATIONS.contains(&operation.as_str()) {
+        return Err("unsupported ANILang CLI operation".into());
+    }
+    run_native_example(&operation, &name)
+}
+
+fn run_native_example(operation: &str, name: &str) -> Result<ExampleResult, String> {
     if !name.ends_with(".php") || name.contains('/') || name.contains('\\') || name.contains("..") {
         return Err("invalid example name".into());
     }
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples")
-        .join(&name);
+        .join(name);
     if !example.is_file() {
         return Err("example not found".into());
     }
-    let command = if check_only { "check" } else { "run" };
+    let executable = anilang_command()?;
     let started = Instant::now();
-    let output = std::process::Command::new("anilang")
-        .arg(command)
+    let output = std::process::Command::new(&executable)
+        .arg(operation)
         .arg(&example)
         .output()
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| native_command_error(&executable, &error))?;
     let mut result = String::from_utf8_lossy(&output.stdout).into_owned();
     if !output.stderr.is_empty() {
         result.push_str(&String::from_utf8_lossy(&output.stderr));
@@ -250,6 +322,19 @@ fn run_example(name: String, check_only: bool) -> Result<ExampleResult, String> 
         duration_ms: started.elapsed().as_millis(),
         success: output.status.success(),
     })
+}
+
+fn native_command_error(path: &std::path::Path, error: &std::io::Error) -> String {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            format!("No se encontró el binario ANILang: {}", path.display())
+        }
+        std::io::ErrorKind::PermissionDenied => format!(
+            "El binario ANILang no tiene permisos de ejecución: {}",
+            path.display()
+        ),
+        _ => format!("No se pudo ejecutar ANILang ({}): {error}", path.display()),
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -308,21 +393,87 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             projects::inspect_project,
             projects::explore_project,
+            projects::check_project,
+            projects::run_project,
             projects::create_project,
             runtime_state,
             server_logs,
             start_server,
             stop_server,
+            open_server_url,
             restart_server,
             set_document_root,
             set_port,
+            set_executable,
             detect_anilang,
             select_folder,
             list_examples,
             read_example,
             open_example,
-            run_example
+            run_example,
+            run_cli_operation
         ])
         .run(tauri::generate_context!())
         .expect("error while running ANILang Desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{native_command_error, run_cli_operation, run_native_example};
+    use std::{io::{Error, ErrorKind}, path::Path};
+
+    #[test]
+    fn native_example_rejects_path_traversal() {
+        let error =
+            run_native_example("check", "../secrets.php").expect_err("path traversal must fail");
+        assert_eq!(error, "invalid example name");
+    }
+
+    #[test]
+    fn native_example_rejects_non_php_names() {
+        let error = run_native_example("run", "hello.txt").expect_err("non-PHP example must fail");
+        assert_eq!(error, "invalid example name");
+    }
+
+    #[test]
+    fn native_example_reports_missing_examples() {
+        let error = run_native_example("check", "does-not-exist.php")
+            .expect_err("missing example must fail");
+        assert_eq!(error, "example not found");
+    }
+
+    #[test]
+    fn cli_operation_rejects_unknown_commands_before_resolving_examples() {
+        let error = run_cli_operation("shell".into(), "hello.php".into())
+            .expect_err("arbitrary CLI operations must be rejected");
+        assert_eq!(error, "unsupported ANILang CLI operation");
+    }
+
+    #[test]
+    fn cli_operation_rejects_option_injection_as_an_example_name() {
+        let error = run_cli_operation("run".into(), "--help.php".into())
+            .expect_err("option-like names must not reach the native CLI");
+        assert_eq!(error, "example not found");
+    }
+
+    #[test]
+    fn native_command_errors_explain_missing_binary() {
+        let error = native_command_error(
+            Path::new("/tmp/anilang-missing"),
+            &Error::new(ErrorKind::NotFound, "missing"),
+        );
+        assert_eq!(error, "No se encontró el binario ANILang: /tmp/anilang-missing");
+    }
+
+    #[test]
+    fn native_command_errors_explain_missing_execute_permission() {
+        let error = native_command_error(
+            Path::new("/tmp/anilang-noexec"),
+            &Error::new(ErrorKind::PermissionDenied, "denied"),
+        );
+        assert_eq!(
+            error,
+            "El binario ANILang no tiene permisos de ejecución: /tmp/anilang-noexec"
+        );
+    }
 }

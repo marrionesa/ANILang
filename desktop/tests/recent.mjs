@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { last, recent, remember } from "../src/recent.ts";
+import { last, recent, remember, togglePinned } from "../src/recent.ts";
 
 const data = new Map();
 const storage = () => ({ getItem: k => data.get(k), setItem: (k,v) => data.set(k,v), removeItem: k => data.delete(k) });
@@ -27,4 +27,18 @@ test("remembers and clears the last project profile", () => {
 test("invalid saved data cannot break startup", () => {
   for (const value of ["{", "null", "[null,{}]"])
     assert.deepEqual(recent({ getItem: () => value }), []);
+});
+
+test("pins survive reuse and pinned projects sort first", () => {
+  data.clear();
+  const store = storage();
+  const a = { path: "/a", root: "/a", manifest: false };
+  const b = { path: "/b", root: "/b", manifest: false };
+  remember(store, a);
+  remember(store, b);
+  assert.equal(togglePinned(store, "/a"), true);
+  assert.deepEqual(recent(store).map(p => p.path), ["/a", "/b"]);
+  remember(store, a);
+  assert.equal(recent(store)[0].pinned, true);
+  assert.equal(togglePinned(store, "/a"), false);
 });

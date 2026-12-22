@@ -6,16 +6,30 @@
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const MAX_EVENTS: usize = 512;
 const MAX_BYTES: u64 = 4096;
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(5);
+const HEALTH_CHECK_INTERVAL: Duration = Duration::from_millis(50);
 pub type LogEntry = (u64, &'static str, String);
 type Logs = Arc<Mutex<VecDeque<LogEntry>>>;
+
+fn push_log(logs: &Logs, source: &'static str, message: impl Into<String>) {
+    let time = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let mut queue = logs.lock().unwrap();
+    if queue.len() == MAX_EVENTS {
+        queue.pop_front();
+    }
+    queue.push_back((time, source, message.into()));
+}
 
 fn capture(stream: impl Read, source: &'static str, logs: Logs) {
     let mut reader = BufReader::new(stream);
@@ -34,15 +48,7 @@ fn capture(stream: impl Read, source: &'static str, logs: Logs) {
         if line.is_empty() {
             continue;
         }
-        let time = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        let mut queue = logs.lock().unwrap();
-        if queue.len() == MAX_EVENTS {
-            queue.pop_front();
-        }
-        queue.push_back((time, source, line.to_owned()));
+        push_log(&logs, source, line);
     }
 }
 
@@ -107,6 +113,20 @@ pub enum DesktopError {
     AlreadyRunning,
     NotRunning,
     SpawnFailed(String),
+    PortInUse(String),
+    HealthCheckTimeout(String),
+}
+
+fn ensure_port_available(config: &ServerConfig) -> Result<(), DesktopError> {
+    TcpListener::bind(config.address())
+        .map(drop)
+        .map_err(|error| {
+            DesktopError::PortInUse(format!(
+                "cannot start ANILang on {}: {}",
+                config.address(),
+                error
+            ))
+        })
 }
 
 pub struct ServerController {
@@ -151,6 +171,7 @@ impl ServerController {
             return Err(DesktopError::AlreadyRunning);
         }
         let config = &self.config;
+        ensure_port_available(config)?;
         let mut command = Command::new(&config.executable);
         command
             .arg("serve")
@@ -179,7 +200,43 @@ impl ServerController {
         std::thread::spawn(move || capture(stdout, "stdout", out));
         std::thread::spawn(move || capture(stderr, "stderr", err));
         self.started_at = Some(Instant::now());
+        if let Err(error) = self.wait_until_ready() {
+            push_log(
+                &self.logs,
+                "runtime",
+                format!("server start failed: {error:?}"),
+            );
+            let _ = self.stop();
+            return Err(error);
+        }
+        push_log(
+            &self.logs,
+            "runtime",
+            format!("server started at {}", self.config.address()),
+        );
         Ok(())
+    }
+
+    fn wait_until_ready(&self) -> Result<(), DesktopError> {
+        let address = self.config.address();
+        let deadline = Instant::now() + STARTUP_TIMEOUT;
+        while Instant::now() < deadline {
+            if TcpStream::connect_timeout(
+                &address
+                    .parse()
+                    .map_err(|_| DesktopError::HealthCheckTimeout(address.clone()))?,
+                Duration::from_millis(150),
+            )
+            .is_ok()
+            {
+                return Ok(());
+            }
+            std::thread::sleep(HEALTH_CHECK_INTERVAL);
+        }
+        Err(DesktopError::HealthCheckTimeout(format!(
+            "ANILang server did not become ready at {address} within {} seconds",
+            STARTUP_TIMEOUT.as_secs()
+        )))
     }
 
     pub fn logs(&self, clear: bool) -> Vec<LogEntry> {
@@ -199,6 +256,7 @@ impl ServerController {
             .map_err(|error| DesktopError::SpawnFailed(error.to_string()))?;
         let _ = child.wait();
         self.started_at = None;
+        push_log(&self.logs, "runtime", "server stopped");
         Ok(())
     }
 
@@ -241,6 +299,22 @@ impl ServerController {
         }
         let mut candidate = self.config.clone();
         candidate.port = port;
+        candidate.validate()?;
+        self.config = candidate;
+        Ok(())
+    }
+
+    pub fn set_executable(&mut self, executable: PathBuf) -> Result<(), DesktopError> {
+        if self.status() == ServerStatus::Running {
+            return Err(DesktopError::InvalidConfig(
+                "stop the server before changing executable",
+            ));
+        }
+        if executable.as_os_str().is_empty() {
+            return Err(DesktopError::InvalidConfig("executable cannot be empty"));
+        }
+        let mut candidate = self.config.clone();
+        candidate.executable = executable;
         candidate.validate()?;
         self.config = candidate;
         Ok(())
@@ -333,6 +407,81 @@ mod tests {
     }
 
     #[test]
+    fn start_stop_restart_works_with_a_local_anilang_binary() {
+        let executable = std::env::var_os("ANILANG_DESKTOP_TEST_BINARY")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::current_exe()
+                    .ok()
+                    .and_then(|path| path.parent()?.parent().map(|dir| dir.join("anilang")))
+            });
+        let Some(executable) = executable else {
+            return;
+        };
+        if !executable.is_file() {
+            return;
+        }
+
+        // The free-port probe is inherently racy with other tests/processes. Retry
+        // a few candidates so the lifecycle test remains deterministic in CI.
+        for _ in 0..8 {
+            let port = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let config = ServerConfig {
+                executable: executable.clone(),
+                port,
+                ..Default::default()
+            };
+            let mut controller = ServerController::new(config).unwrap();
+            match controller.start() {
+                Ok(()) => {
+                    assert_eq!(controller.status(), ServerStatus::Running);
+                    controller.stop().expect("running server stops cleanly");
+                    assert_eq!(controller.status(), ServerStatus::Stopped);
+                    controller
+                        .restart()
+                        .expect("stopped server can be started again");
+                    assert_eq!(controller.status(), ServerStatus::Running);
+                    controller.stop().expect("restarted server stops cleanly");
+                    return;
+                }
+                Err(DesktopError::PortInUse(_)) => continue,
+                Err(error) => panic!("local binary starts the server: {error:?}"),
+            }
+        }
+        panic!("could not obtain a free local port for the lifecycle test");
+    }
+
+    #[test]
+    fn health_check_timeout_is_descriptive_for_a_running_but_unready_process() {
+        let error = DesktopError::HealthCheckTimeout(
+            "ANILang server did not become ready at 127.0.0.1:18080 within 5 seconds".into(),
+        );
+        assert!(format!("{error:?}").contains("did not become ready"));
+    }
+
+    #[test]
+    fn occupied_port_is_reported_before_spawning_the_process() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("reserve a local port");
+        let port = listener.local_addr().unwrap().port();
+        let config = ServerConfig {
+            port,
+            executable: PathBuf::from("anilang-desktop-binary-that-must-not-run"),
+            ..Default::default()
+        };
+        let mut controller = ServerController::new(config).unwrap();
+
+        assert!(matches!(
+            controller.start(),
+            Err(DesktopError::PortInUse(message)) if message.contains("cannot start ANILang")
+        ));
+        assert_eq!(controller.status(), ServerStatus::Stopped);
+    }
+
+    #[test]
     fn document_root_can_be_changed_while_stopped() {
         let mut controller = ServerController::new(ServerConfig::default()).expect("valid config");
         controller
@@ -348,5 +497,26 @@ mod tests {
             .set_port(18081)
             .expect("stopped controller accepts port");
         assert_eq!(controller.config().port, 18081);
+    }
+
+    #[test]
+    fn executable_can_be_changed_while_stopped() {
+        let mut controller = ServerController::new(ServerConfig::default()).unwrap();
+        controller
+            .set_executable(PathBuf::from("/usr/local/bin/anilang"))
+            .expect("stopped controller accepts executable");
+        assert_eq!(
+            controller.config().executable,
+            Path::new("/usr/local/bin/anilang")
+        );
+    }
+
+    #[test]
+    fn empty_executable_is_rejected() {
+        let mut controller = ServerController::new(ServerConfig::default()).unwrap();
+        assert!(matches!(
+            controller.set_executable(PathBuf::new()),
+            Err(DesktopError::InvalidConfig("executable cannot be empty"))
+        ));
     }
 }

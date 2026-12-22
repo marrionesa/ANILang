@@ -1,4 +1,14 @@
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf, process::Command, time::Instant};
+
+#[derive(serde::Serialize)]
+pub struct ProjectCheckResult {
+    pub output: String,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u128,
+    pub success: bool,
+}
+
+pub type ProjectRunResult = ProjectCheckResult;
 
 #[derive(serde::Serialize)]
 pub struct Project {
@@ -118,6 +128,75 @@ pub fn explore_project(path: PathBuf, terminal: bool) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+pub fn check_project(path: PathBuf) -> Result<ProjectCheckResult, String> {
+    let project = inspect_project(path)?;
+    let entry = project_entry(&project)?;
+    let started = Instant::now();
+    let output = Command::new("anilang")
+        .args(["check"])
+        .arg(&entry)
+        .output()
+        .map_err(|error| format!("No se pudo ejecutar anilang check: {error}"))?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    Ok(ProjectCheckResult {
+        output: text,
+        exit_code: output.status.code(),
+        duration_ms: started.elapsed().as_millis(),
+        success: output.status.success(),
+    })
+}
+
+#[tauri::command]
+pub fn run_project(path: PathBuf) -> Result<ProjectRunResult, String> {
+    let project = inspect_project(path)?;
+    let entry = project_entry(&project)?;
+    let started = Instant::now();
+    let output = Command::new("anilang")
+        .args(["run"])
+        .arg(&entry)
+        .current_dir(&project.path)
+        .output()
+        .map_err(|error| format!("No se pudo ejecutar anilang run: {error}"))?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    Ok(ProjectRunResult {
+        output: text,
+        exit_code: output.status.code(),
+        duration_ms: started.elapsed().as_millis(),
+        success: output.status.success(),
+    })
+}
+
+fn project_entry(project: &Project) -> Result<PathBuf, String> {
+    let preferred = project.root.join("index.php");
+    if preferred.is_file() {
+        return Ok(preferred);
+    }
+    let mut pending = vec![project.path.clone()];
+    while let Some(directory) = pending.pop() {
+        for entry in
+            fs::read_dir(&directory).map_err(|e| format!("No se puede leer el proyecto: {e}"))?
+        {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with('.'))
+            {
+                continue;
+            }
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("php") {
+                return Ok(path);
+            }
+        }
+    }
+    Err("No se encontró ningún archivo PHP ejecutable en el proyecto".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,5 +253,35 @@ mod tests {
             .expect("first project");
         assert!(create_project("Hello World".into(), "demo".into(), destination.clone()).is_err());
         fs::remove_dir_all(destination).expect("temporary destination must be removed");
+    }
+
+    #[test]
+    fn project_entry_prefers_public_index_and_falls_back_to_php() {
+        let destination = temporary_destination();
+        let project_root = destination.join("project");
+        fs::create_dir_all(project_root.join("public")).unwrap();
+        fs::write(project_root.join("public/index.php"), "<?php echo 1;").unwrap();
+        fs::write(project_root.join("other.php"), "<?php echo 2;").unwrap();
+        let project = inspect_project(project_root.clone()).unwrap();
+        assert_eq!(
+            project_entry(&project).unwrap(),
+            project.root.join("index.php")
+        );
+        fs::remove_file(project.root.join("index.php")).unwrap();
+        assert_eq!(
+            project_entry(&project).unwrap(),
+            project.path.join("other.php")
+        );
+        fs::remove_dir_all(destination).unwrap();
+    }
+
+    #[test]
+    fn project_entry_rejects_projects_without_php_files() {
+        let destination = temporary_destination();
+        fs::write(destination.join("README.md"), "project").unwrap();
+        let project = inspect_project(destination.clone()).unwrap();
+        let error = project_entry(&project).unwrap_err();
+        assert!(error.contains("ningún archivo PHP"));
+        fs::remove_dir_all(destination).unwrap();
     }
 }
