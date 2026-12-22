@@ -167,7 +167,9 @@ impl ServerController {
 
     pub fn set_document_root(&mut self, document_root: PathBuf) -> Result<(), DesktopError> {
         if self.status() == ServerStatus::Running {
-            return Err(DesktopError::InvalidConfig("stop the server before changing document root"));
+            return Err(DesktopError::InvalidConfig(
+                "stop the server before changing document root",
+            ));
         }
         let mut candidate = self.config.clone();
         candidate.document_root = document_root;
@@ -178,7 +180,9 @@ impl ServerController {
 
     pub fn set_port(&mut self, port: u16) -> Result<(), DesktopError> {
         if self.status() == ServerStatus::Running {
-            return Err(DesktopError::InvalidConfig("stop the server before changing port"));
+            return Err(DesktopError::InvalidConfig(
+                "stop the server before changing port",
+            ));
         }
         let mut candidate = self.config.clone();
         candidate.port = port;
@@ -237,21 +241,28 @@ mod tests {
         let mut config = ServerConfig::default();
         config.executable = PathBuf::from("anilang-desktop-test-missing");
         let mut controller = ServerController::new(config).unwrap();
-        assert!(matches!(controller.restart(), Err(DesktopError::SpawnFailed(_))));
+        assert!(matches!(
+            controller.restart(),
+            Err(DesktopError::SpawnFailed(_))
+        ));
         assert_eq!(controller.status(), ServerStatus::Stopped);
     }
 
     #[test]
     fn document_root_can_be_changed_while_stopped() {
         let mut controller = ServerController::new(ServerConfig::default()).expect("valid config");
-        controller.set_document_root(PathBuf::from("./website")).expect("stopped controller accepts root");
+        controller
+            .set_document_root(PathBuf::from("./website"))
+            .expect("stopped controller accepts root");
         assert_eq!(controller.document_root(), Path::new("./website"));
     }
 
     #[test]
     fn port_can_be_changed_while_stopped() {
         let mut controller = ServerController::new(ServerConfig::default()).expect("valid config");
-        controller.set_port(18081).expect("stopped controller accepts port");
+        controller
+            .set_port(18081)
+            .expect("stopped controller accepts port");
         assert_eq!(controller.config().port, 18081);
     }
 }
