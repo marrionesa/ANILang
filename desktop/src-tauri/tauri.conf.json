@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ANILang Desktop",
+  "version": "0.1.0",
+  "identifier": "org.anilang.desktop",
+  "build": { "beforeDevCommand": "npm run dev", "devUrl": "http://localhost:1420", "beforeBuildCommand": "npm run build", "frontendDist": "../dist" },
+  "app": { "windows": [{ "title": "ANILang Control Center", "width": 850, "height": 640, "minWidth": 850, "minHeight": 520, "decorations": false, "transparent": false, "shadow": true }], "security": { "csp": null } },
+  "bundle": { "active": true, "targets": "all", "category": "DeveloperTool", "shortDescription": "Native ANILang runtime control center" }
+}

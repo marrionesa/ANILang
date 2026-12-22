@@ -1,0 +1,132 @@
+use std::sync::Mutex;
+use anilang_desktop::{ServerConfig, ServerController, ServerStatus};
+use tauri::Manager;
+
+struct AppState(Mutex<ServerController>);
+
+#[derive(serde::Serialize)]
+struct RuntimeState { status: &'static str, address: String, document_root: String, message: String }
+
+#[tauri::command]
+fn runtime_state(state: tauri::State<'_, AppState>) -> RuntimeState {
+    let mut controller = state.0.lock().expect("desktop state lock");
+    let running = controller.status() == ServerStatus::Running;
+    RuntimeState { status: if running { "running" } else { "stopped" }, address: controller.config().address(), document_root: controller.document_root().display().to_string(), message: if running { "Server is running." } else { "Ready to start the server." }.into() }
+}
+
+#[tauri::command]
+fn start_server(state: tauri::State<'_, AppState>) -> Result<(), String> { state.0.lock().map_err(|_| "state lock poisoned".into()).and_then(|mut c| c.start().map_err(|e| format!("{e:?}"))) }
+
+#[tauri::command]
+fn stop_server(state: tauri::State<'_, AppState>) -> Result<(), String> { state.0.lock().map_err(|_| "state lock poisoned".into()).and_then(|mut c| c.stop().map_err(|e| format!("{e:?}"))) }
+
+#[tauri::command]
+fn set_document_root(path: String, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    if path.trim().is_empty() { return Err("document root cannot be empty".into()); }
+    state.0.lock().map_err(|_| "state lock poisoned".to_string())?
+        .set_document_root(std::path::PathBuf::from(path))
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[tauri::command]
+fn set_port(port: u16, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.0.lock().map_err(|_| "state lock poisoned".to_string())?
+        .set_port(port)
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[tauri::command]
+async fn select_folder() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Seleccionar carpeta de proyectos")
+            .pick_folder()
+            .map(|path| path.display().to_string())
+    }).await.ok().flatten()
+}
+
+#[tauri::command]
+fn list_examples() -> Result<Vec<String>, String> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let mut examples = std::fs::read_dir(root)
+        .map_err(|error| error.to_string())?
+        .filter_map(|entry| entry.ok().map(|item| item.path()))
+        .filter(|path| path.extension().is_some_and(|extension| extension == "php"))
+        .filter_map(|path| path.file_name().map(|name| name.to_string_lossy().into_owned()))
+        .collect::<Vec<_>>();
+    examples.sort();
+    Ok(examples)
+}
+
+#[tauri::command]
+fn run_example(name: String, check_only: bool) -> Result<String, String> {
+    if !name.ends_with(".php") || name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err("invalid example name".into());
+    }
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(&name);
+    if !example.is_file() {
+        return Err("example not found".into());
+    }
+    let command = if check_only { "check" } else { "run" };
+    let output = std::process::Command::new("anilang")
+        .arg(command)
+        .arg(&example)
+        .output()
+        .map_err(|error| error.to_string())?;
+    let mut result = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !output.stderr.is_empty() {
+        result.push_str(&String::from_utf8_lossy(&output.stderr));
+    }
+    if !output.status.success() {
+        return Err(result);
+    }
+    Ok(result)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let controller = ServerController::new(ServerConfig::default()).expect("default server config");
+    tauri::Builder::default()
+        .manage(AppState(Mutex::new(controller)))
+        .setup(|app| {
+            let show = tauri::menu::MenuItemBuilder::with_id("show", "Show ANILang").build(app)?;
+            let start = tauri::menu::MenuItemBuilder::with_id("start", "Start server").build(app)?;
+            let stop = tauri::menu::MenuItemBuilder::with_id("stop", "Stop server").build(app)?;
+            let quit = tauri::menu::MenuItemBuilder::with_id("quit", "Quit").build(app)?;
+            let menu = tauri::menu::MenuBuilder::new(app)
+                .items(&[&show, &start, &stop, &quit])
+                .build()?;
+            tauri::tray::TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("ANILang Desktop")
+                .on_menu_event(|app, event| match event.id().as_ref() {
+                    "show" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "start" => {
+                        if let Some(state) = app.try_state::<AppState>() {
+                            if let Ok(mut controller) = state.0.lock() {
+                                let _ = controller.start();
+                            }
+                        }
+                    }
+                    "stop" => {
+                        if let Some(state) = app.try_state::<AppState>() {
+                            if let Ok(mut controller) = state.0.lock() {
+                                let _ = controller.stop();
+                            }
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![runtime_state, start_server, stop_server, set_document_root, set_port, select_folder, list_examples, run_example])
+        .run(tauri::generate_context!())
+        .expect("error while running ANILang Desktop");
+}
