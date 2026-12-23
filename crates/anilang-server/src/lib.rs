@@ -228,6 +228,29 @@ pub fn execute_request(
             ],
         });
     }
+    // Static exports historically keep the `.php` suffix for compatibility,
+    // but an HTML document without a PHP opening tag must not be compiled.
+    if resolved.extension().and_then(|value| value.to_str()) == Some("php") {
+        let source = fs::read_to_string(&resolved).map_err(|error| error.to_string())?;
+        let trimmed = source.trim_start().to_ascii_lowercase();
+        if trimmed.starts_with("<!doctype html") || trimmed.starts_with("<html") {
+            let body = source.into_bytes();
+            let length = body.len();
+            return Ok(HttpResponse {
+                status: 200,
+                body: if request.method == HttpMethod::Head {
+                    Vec::new()
+                } else {
+                    body
+                },
+                headers: vec![
+                    ("content-type".into(), "text/html; charset=utf-8".into()),
+                    ("content-length".into(), length.to_string()),
+                    ("x-content-type-options".into(), "nosniff".into()),
+                ],
+            });
+        }
+    }
     let script = resolved;
     let mut context = RequestContext::with_config(config.runtime.clone());
     context.set_input(&request.body)?;
@@ -674,6 +697,34 @@ mod tests {
             asset.headers.iter().any(|(name, value)| {
                 name == "content-type" && value == "text/css; charset=utf-8"
             })
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn html_content_with_php_suffix_is_served_without_compilation() {
+        let root = std::env::temp_dir().join(format!("anilang-static-php-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("index.php"),
+            "<!doctype html><html><body>static</body></html>",
+        )
+        .unwrap();
+        let response = execute_request(
+            &ServerConfig::new(&root),
+            HttpRequest {
+                method: HttpMethod::Get,
+                path: "/".into(),
+                body: Vec::new(),
+                cookies: Vec::new(),
+                content_type: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            response.body,
+            b"<!doctype html><html><body>static</body></html>"
         );
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -20,7 +20,11 @@ jobs:
       - name: Build Anilang
         run: cargo build --release -p anilang-cli
       - name: Check website sources
-        run: ./target/release/anilang check website/public/index.php
+        run: |
+          test -s website/public/index.php
+          grep -q '<!doctype html>' website/public/index.php
+          grep -q 'assets/css/main.css' website/public/index.php
+          test -s website/public/assets/css/main.css
       - name: HTTP smoke tests
         run: |
           bash website/tests/http-smoke.sh
