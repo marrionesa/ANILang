@@ -11,6 +11,11 @@ anilang_bin="${ANILANG_BIN:-target/release/anilang}"
 status=0
 strict_stderr="${STRICT_STDERR:-0}"
 for fixture in examples/*.php; do
+  # html.php is a static HTML fixture, not a PHP/Anilang executable fixture.
+  if [ "$fixture" = "examples/html.php" ]; then
+    echo "SKIP $fixture (static HTML fixture)"
+    continue
+  fi
   php_out="$(mktemp)"; php_err="$(mktemp)"
   anilang_out="$(mktemp)"; anilang_err="$(mktemp)"
   set +e

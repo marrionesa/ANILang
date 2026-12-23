@@ -37,6 +37,12 @@ test_phpt() { ./scripts/phpt-test.sh; }
 test_examples() {
   local total=0 failed=0 file
   while IFS= read -r -d '' file; do
+    # This fixture is a static HTML export with a PHP snippet, not an
+    # executable Anilang source file. It is validated by the website checks.
+    if [[ "$file" == "examples/html.php" ]]; then
+      printf '  %s (static HTML fixture; validated by website tests)\n' "${file#$ROOT/}"
+      continue
+    fi
     total=$((total + 1))
     printf '  %s\n' "${file#$ROOT/}"
     if ! "$BIN" check "$file" >/dev/null; then
