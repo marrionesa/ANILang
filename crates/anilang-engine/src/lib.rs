@@ -427,6 +427,16 @@ mod tests {
     }
 
     #[test]
+    fn context_executes_plain_anilang_source_without_php_tags() {
+        let mut context = RequestContext::new();
+        context
+            .execute_source("$message = \"hello ani\"; print $message;")
+            .unwrap();
+        assert!(context.is_finished());
+        assert_eq!(context.take_output(), "hello ani\n");
+    }
+
+    #[test]
     fn context_exposes_allocated_heap_slots_for_measurement() {
         let mut context = RequestContext::new();
         assert_eq!(context.allocated_heap_slots(), 0);

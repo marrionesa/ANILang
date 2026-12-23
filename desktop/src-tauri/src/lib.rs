@@ -275,12 +275,28 @@ async fn select_folder() -> Option<String> {
 }
 
 #[tauri::command]
+async fn select_file() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Seleccionar binario de ANILang")
+            .pick_file()
+            .map(|path| path.display().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+#[tauri::command]
 fn list_examples() -> Result<Vec<String>, String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut examples = std::fs::read_dir(root)
         .map_err(|error| error.to_string())?
         .filter_map(|entry| entry.ok().map(|item| item.path()))
-        .filter(|path| path.extension().is_some_and(|extension| extension == "php"))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "php" || extension == "ani")
+        })
         .filter_map(|path| {
             path.file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -292,7 +308,7 @@ fn list_examples() -> Result<Vec<String>, String> {
 
 #[tauri::command]
 fn read_example(name: String) -> Result<String, String> {
-    if !name.ends_with(".php") || name.contains('/') || name.contains('\\') || name.contains("..") {
+    if !is_example_name(&name) {
         return Err("invalid example name".into());
     }
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -303,7 +319,7 @@ fn read_example(name: String) -> Result<String, String> {
 
 #[tauri::command]
 fn open_example(name: String) -> Result<(), String> {
-    if !name.ends_with(".php") || name.contains('/') || name.contains('\\') || name.contains("..") {
+    if !is_example_name(&name) {
         return Err("invalid example name".into());
     }
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -354,7 +370,7 @@ fn run_cli_operation(operation: String, name: String) -> Result<ExampleResult, S
 }
 
 fn run_native_example(operation: &str, name: &str) -> Result<ExampleResult, String> {
-    if !name.ends_with(".php") || name.contains('/') || name.contains('\\') || name.contains("..") {
+    if !is_example_name(name) {
         return Err("invalid example name".into());
     }
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -386,6 +402,13 @@ fn run_native_example(operation: &str, name: &str) -> Result<ExampleResult, Stri
         success: output.status.success(),
         diagnostic,
     })
+}
+
+fn is_example_name(name: &str) -> bool {
+    (name.ends_with(".php") || name.ends_with(".ani"))
+        && !name.contains('/')
+        && !name.contains('\\')
+        && !name.contains("..")
 }
 
 fn parse_diagnostic(output: &str, fallback_file: Option<String>) -> Option<Diagnostic> {
@@ -477,7 +500,11 @@ fn native_command_error(path: &std::path::Path, error: &std::io::Error) -> Strin
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let controller = ServerController::new(ServerConfig::default()).expect("default server config");
+    let mut config = ServerConfig::default();
+    if let Ok(binary) = detect_anilang() {
+        config.executable = std::path::PathBuf::from(binary.path);
+    }
+    let controller = ServerController::new(config).expect("default server config");
     tauri::Builder::default()
         .manage(AppState(Mutex::new(controller)))
         .setup(|app| {
@@ -545,6 +572,7 @@ pub fn run() {
             set_executable,
             detect_anilang,
             select_folder,
+            select_file,
             list_examples,
             read_example,
             open_example,
@@ -569,7 +597,7 @@ mod tests {
 
     #[test]
     fn native_example_rejects_non_php_names() {
-        let error = run_native_example("run", "hello.txt").expect_err("non-PHP example must fail");
+        let error = run_native_example("run", "hello.txt").expect_err("unsupported example extension must fail");
         assert_eq!(error, "invalid example name");
     }
 

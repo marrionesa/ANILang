@@ -51,6 +51,12 @@ impl PackageManifest {
         if self.entry.trim().is_empty() {
             return Err("package entry cannot be empty".into());
         }
+        if !matches!(
+            self.entry.rsplit_once('.').map(|(_, extension)| extension),
+            Some("ani" | "php" | "anil")
+        ) {
+            return Err("package entry must use .ani or .php (legacy .anil is accepted)".into());
+        }
         for (package, requirement) in &self.dependencies {
             if package.vendor.is_empty() || package.name.is_empty() || requirement.is_empty() {
                 return Err("package dependency is incomplete".into());
@@ -375,7 +381,7 @@ mod tests {
         let manifest = PackageManifest {
             id: PackageId::parse("anilang/app").unwrap(),
             version: SemVer::parse("0.1.0").unwrap(),
-            entry: "src/main.anil".into(),
+            entry: "src/main.ani".into(),
             dependencies: vec![(
                 PackageId::parse("anilang/core").unwrap(),
                 ">=1.0.0,<2.0.0".into(),
@@ -386,6 +392,30 @@ mod tests {
             PackageManifest::decode(&manifest.encode().unwrap()).unwrap(),
             manifest
         );
+    }
+
+    #[test]
+    fn package_manifest_accepts_php_and_legacy_anil_entries() {
+        for entry in ["src/main.php", "src/main.anil"] {
+            let manifest = PackageManifest {
+                id: PackageId::parse("anilang/app").unwrap(),
+                version: SemVer::parse("0.1.0").unwrap(),
+                entry: entry.into(),
+                dependencies: Vec::new(),
+            };
+            assert!(manifest.validate().is_ok(), "entry: {entry}");
+        }
+    }
+
+    #[test]
+    fn package_manifest_rejects_unknown_entry_extensions() {
+        let manifest = PackageManifest {
+            id: PackageId::parse("anilang/app").unwrap(),
+            version: SemVer::parse("0.1.0").unwrap(),
+            entry: "src/main.txt".into(),
+            dependencies: Vec::new(),
+        };
+        assert!(manifest.validate().is_err());
     }
 
     #[test]

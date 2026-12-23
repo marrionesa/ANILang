@@ -6,7 +6,12 @@ use hir::{BinaryOp as BOp, Expr, Stmt};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 pub fn compile(src: &str) -> Result<Unit, String> {
-    let t = anilang_syntax::lex(src)?;
+    let source = if src.trim_start().starts_with("<?php") {
+        src.to_owned()
+    } else {
+        format!("<?php\n{src}")
+    };
+    let t = anilang_syntax::lex(&source)?;
     let ss = anilang_syntax::parse(&t)?;
     let program = hir::lower(ss);
     let classes = compile_classes(&program.statements);
@@ -36,7 +41,12 @@ pub fn compile_file(src: &str, path: impl AsRef<Path>) -> Result<Unit, String> {
     Ok(unit)
 }
 pub fn compile_with_diagnostics(src: &str) -> Result<Unit, anilang_syntax::Diagnostic> {
-    let tokens = anilang_syntax::lex(src).map_err(|m| {
+    let source = if src.trim_start().starts_with("<?php") {
+        src.to_owned()
+    } else {
+        format!("<?php\n{src}")
+    };
+    let tokens = anilang_syntax::lex(&source).map_err(|m| {
         anilang_syntax::Diagnostic::new(m, anilang_syntax::Span { start: 0, end: 0 })
     })?;
     let statements = anilang_syntax::parse(&tokens).map_err(|m| {
@@ -1223,5 +1233,17 @@ mod tests {
     fn compiles_expression_and_assignment() {
         let unit = super::compile("<?php $answer = 2 + 3 * 4; echo $answer;").unwrap();
         assert!(unit.code.len() >= 8);
+    }
+
+    #[test]
+    fn compiles_plain_anilang_without_php_tags() {
+        let unit = super::compile("$message = \"hello\"; print $message;").unwrap();
+        assert!(!unit.code.is_empty());
+    }
+
+    #[test]
+    fn php_text_inside_plain_source_does_not_disable_anilang_mode() {
+        let unit = super::compile("$message = \"<?php is text\"; print $message;").unwrap();
+        assert!(!unit.code.is_empty());
     }
 }

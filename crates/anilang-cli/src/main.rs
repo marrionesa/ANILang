@@ -213,7 +213,7 @@ fn main() {
 }
 fn usage() {
     eprintln!(
-        "Anilang — native language & runtime ecosystem\nUsage: anilang [--version|run|check|compile|test] script.php\n       anilang serve [document-root] [address] [--max-request-body N] [--instruction-limit N] [--memory-slots N]\n       anilang package [checksum|lock-check|manifest-check] file\n       anilang package install-cache checksum destination\n       anilang package cache-put artifact\n       anilang package lock-add lockfile package version source checksum"
+        "Anilang — native language & runtime ecosystem\nUsage: anilang [--version|run|check|compile|test] script.ani|script.php\n       anilang serve [document-root] [address] [--max-request-body N] [--instruction-limit N] [--memory-slots N]\n       anilang package [checksum|lock-check|manifest-check] file\n       anilang package install-cache checksum destination\n       anilang package cache-put artifact\n       anilang package lock-add lockfile package version source checksum"
     );
     process::exit(2)
 }

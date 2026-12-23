@@ -1,5 +1,17 @@
 use std::{fs, path::PathBuf, process::Command, time::Instant};
 
+fn anilang_executable() -> PathBuf {
+    let name = if cfg!(target_os = "windows") { "anilang.exe" } else { "anilang" };
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for candidate in [
+        manifest.join("../../../target/release").join(name),
+        manifest.join("../../../target/debug").join(name),
+    ] {
+        if candidate.is_file() { return candidate; }
+    }
+    PathBuf::from(name)
+}
+
 #[derive(serde::Serialize)]
 pub struct ProjectCheckResult {
     pub output: String,
@@ -19,14 +31,14 @@ pub struct Project {
 
 fn template_files(template: &str) -> Result<Vec<(&'static str, &'static str)>, String> {
     let files = match template {
-        "Proyecto vacío" => vec![("anilang.toml", "[project]\nname = \"ANILang project\"\nversion = \"0.1.0\"\n"), ("README.md", "# ANILang project\n\nCreated with ANILang Control Center.\n")],
-        "Hello World" => vec![("public/index.php", "<?php\necho \"Hello from ANILang\";\n"), ("README.md", "# Hello World\n\nRun `anilang run public/index.php`.\n")],
-        "Sitio web" => vec![("public/index.php", "<?php\necho \"ANILang website\";\n"), ("anilang.toml", "[project]\nname = \"website\"\nversion = \"0.1.0\"\n"), ("README.md", "# ANILang website\n")],
-        "API HTTP" => vec![("src/routes.php", "<?php\necho \"ANILang API\";\n"), ("public/index.php", "<?php\necho \"API ready\";\n"), ("anilang.toml", "[project]\nname = \"api\"\nversion = \"0.1.0\"\n")],
-        "Ejemplo con arrays" => vec![("examples/arrays.php", "<?php\n$items = [\"compiler\", \"vm\"];\necho count($items);\n"), ("README.md", "# Arrays\n")],
-        "Ejemplo con funciones" => vec![("src/functions.php", "<?php\nfunction greet($name) { return \"Hello \" . $name; }\necho greet(\"ANILang\");\n"), ("README.md", "# Functions\n")],
-        "Ejemplo con clases" => vec![("src/classes.php", "<?php\nclass Project { public $name; }\n"), ("README.md", "# Classes\n")],
-        "Estructura recomendada" => vec![("public/index.php", "<?php\necho \"ANILang project\";\n"), ("anilang.toml", "[project]\nname = \"anilang-project\"\nversion = \"0.1.0\"\n"), ("README.md", "# ANILang project\n\n## Directories\n\n- `public` contains the entry point.\n- `src` contains application code.\n- `examples` contains runnable examples.\n")],
+        "Proyecto vacío" => vec![("public/index.ani", "print \"Hola desde ANILang\";\n"), ("anilang.toml", "[project]\nname = \"ANILang project\"\nversion = \"0.1.0\"\n"), ("README.md", "# ANILang project\n\nPunto de entrada: `public/index.ani`.\n\nCreated with ANILang Control Center.\n")],
+        "Hello World" => vec![("public/index.ani", "$saludo = \"Hola desde ANILang\";\n$version = \"0.1.0\";\nprint $saludo . \" · runtime \" . $version;\n"), ("README.md", "# Hello World\n\nEjemplo ANILang ejecutable con `anilang run public/index.ani`.\n")],
+        "Sitio web" => vec![("public/index.ani", "$titulo = \"Sitio ANILang\";\n$secciones = [\"inicio\", \"lenguaje\", \"runtime\"];\nprint $titulo . \"\\nSecciones: \" . count($secciones);\n"), ("anilang.toml", "[project]\nname = \"website\"\nversion = \"0.1.0\"\n"), ("README.md", "# Sitio ANILang\n\nSitio escrito con variables y arrays de ANILang.\n")],
+        "API HTTP" => vec![("src/routes.ani", "function respuesta($nombre) {\n    return \"Hola \" . $nombre;\n}\n"), ("public/index.ani", "function respuesta($nombre) {\n    return \"Hola \" . $nombre;\n}\n$nombre = $_GET[\"nombre\"] ?? \"ANILang\";\nprint respuesta($nombre);\n"), ("anilang.toml", "[project]\nname = \"api\"\nversion = \"0.1.0\"\n"), ("README.md", "# API ANILang\n\nEndpoint ejecutable con funciones, parámetros y query string.\n")],
+        "Ejemplo con arrays" => vec![("examples/arrays.ani", "$items = [\"compiler\", \"vm\", \"server\"];\nprint count($items);\n"), ("README.md", "# Arrays ANILang\n")],
+        "Ejemplo con funciones" => vec![("src/functions.ani", "function saludo($nombre) {\n    return \"Hola \" . $nombre;\n}\nprint saludo(\"ANILang\");\n"), ("README.md", "# Funciones ANILang\n")],
+        "Ejemplo con clases" => vec![("src/classes.ani", "class Project {\n    public $name;\n    function __construct($name) { $this->name = $name; }\n    function label() { return \"Proyecto: \" . $this->name; }\n}\n$project = new Project(\"ANILang\");\nprint $project->label();\n"), ("README.md", "# Clases ANILang\n")],
+        "Estructura recomendada" => vec![("public/index.ani", "function bienvenida($nombre) {\n    return \"Bienvenido, \" . $nombre;\n}\n$modulos = [\"compiler\", \"vm\", \"server\"];\nprint bienvenida(\"ANILang\") . \"\\nMódulos: \" . count($modulos);\n"), ("anilang.toml", "[project]\nname = \"anilang-project\"\nversion = \"0.1.0\"\n"), ("README.md", "# Proyecto ANILang\n\n- `public/index.ani`: entrada ejecutable.\n- `src/`: módulos ANILang.\n- `examples/`: ejemplos ejecutables.\n- `anilang.toml`: manifiesto del proyecto.\n")],
         _ => return Err("Plantilla no válida".into()),
     };
     Ok(files)
@@ -129,11 +141,12 @@ pub fn explore_project(path: PathBuf, terminal: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn check_project(path: PathBuf) -> Result<ProjectCheckResult, String> {
+pub fn check_project(path: PathBuf, executable: Option<String>) -> Result<ProjectCheckResult, String> {
     let project = inspect_project(path)?;
     let entry = project_entry(&project)?;
     let started = Instant::now();
-    let output = Command::new("anilang")
+    let executable = executable.filter(|path| PathBuf::from(path).is_file()).map(PathBuf::from).unwrap_or_else(anilang_executable);
+    let output = Command::new(executable)
         .args(["check"])
         .arg(&entry)
         .output()
@@ -149,11 +162,12 @@ pub fn check_project(path: PathBuf) -> Result<ProjectCheckResult, String> {
 }
 
 #[tauri::command]
-pub fn run_project(path: PathBuf) -> Result<ProjectRunResult, String> {
+pub fn run_project(path: PathBuf, executable: Option<String>) -> Result<ProjectRunResult, String> {
     let project = inspect_project(path)?;
     let entry = project_entry(&project)?;
     let started = Instant::now();
-    let output = Command::new("anilang")
+    let executable = executable.filter(|path| PathBuf::from(path).is_file()).map(PathBuf::from).unwrap_or_else(anilang_executable);
+    let output = Command::new(executable)
         .args(["run"])
         .arg(&entry)
         .current_dir(&project.path)
@@ -170,6 +184,8 @@ pub fn run_project(path: PathBuf) -> Result<ProjectRunResult, String> {
 }
 
 fn project_entry(project: &Project) -> Result<PathBuf, String> {
+    let preferred = project.root.join("index.ani");
+    if preferred.is_file() { return Ok(preferred); }
     let preferred = project.root.join("index.php");
     if preferred.is_file() {
         return Ok(preferred);
@@ -189,12 +205,12 @@ fn project_entry(project: &Project) -> Result<PathBuf, String> {
             }
             if path.is_dir() {
                 pending.push(path);
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("php") {
+            } else if matches!(path.extension().and_then(|ext| ext.to_str()), Some("ani") | Some("php")) {
                 return Ok(path);
             }
         }
     }
-    Err("No se encontró ningún archivo PHP ejecutable en el proyecto".into())
+    Err("No se encontró ningún archivo ANILang o PHP ejecutable (.ani/.php) en el proyecto".into())
 }
 
 #[cfg(test)]
@@ -260,9 +276,15 @@ mod tests {
         let destination = temporary_destination();
         let project_root = destination.join("project");
         fs::create_dir_all(project_root.join("public")).unwrap();
+        fs::write(project_root.join("public/index.ani"), "print \"ani\";").unwrap();
         fs::write(project_root.join("public/index.php"), "<?php echo 1;").unwrap();
         fs::write(project_root.join("other.php"), "<?php echo 2;").unwrap();
         let project = inspect_project(project_root.clone()).unwrap();
+        assert_eq!(
+            project_entry(&project).unwrap(),
+            project.root.join("index.ani")
+        );
+        fs::remove_file(project.root.join("index.ani")).unwrap();
         assert_eq!(
             project_entry(&project).unwrap(),
             project.root.join("index.php")
@@ -281,7 +303,7 @@ mod tests {
         fs::write(destination.join("README.md"), "project").unwrap();
         let project = inspect_project(destination.clone()).unwrap();
         let error = project_entry(&project).unwrap_err();
-        assert!(error.contains("ningún archivo PHP"));
+        assert!(error.contains("ningún archivo ANILang o PHP"));
         fs::remove_dir_all(destination).unwrap();
     }
 }

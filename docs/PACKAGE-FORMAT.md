@@ -9,7 +9,7 @@ primer formato serializado de Anilang es deliberadamente sencillo y determinista
 ```text
 name=vendor/package
 version=1.2.3
-entry=src/main.anil
+entry=src/main.ani
 dependencies=vendor/core=^1.0.0;vendor/util=>=2.0.0,<3.0.0
 ```
 
@@ -17,6 +17,10 @@ La API `PackageManifest::encode/decode` valida este formato. El formato de
 texto determinista es el formato soportado en 0.1.0; una futura versión podrá
 ofrecer `anilang.toml` como representación de usuario sin cambiar el modelo
 interno.
+
+La entrada nativa recomendada usa la extensión `.ani`. Los paquetes heredados
+pueden seguir declarando una entrada `.anil`, y los paquetes PHP compatibles
+pueden usar `.php`.
 
 ## Dependencias
 

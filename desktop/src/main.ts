@@ -23,8 +23,8 @@ let binaryInfo: BinaryInfo | null = null;
 let binaryError = "";
 let binaryProbe: Promise<void> | null = null;
 const SETTINGS_KEY = "anilang-desktop-settings";
-type DesktopSettings = { theme: "system" | "light" | "dark"; port: number; logLevel: string; retention: string };
-const defaultSettings: DesktopSettings = { theme: "system", port: 18080, logLevel: "INFO", retention: "30 días" };
+type DesktopSettings = { theme: "system" | "light" | "dark"; port: number; logLevel: string; retention: string; executable: string };
+const defaultSettings: DesktopSettings = { theme: "system", port: 18080, logLevel: "INFO", retention: "30 días", executable: "anilang" };
 function loadSettings(): DesktopSettings {
   try { return { ...defaultSettings, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") }; }
   catch { return defaultSettings; }
@@ -131,10 +131,10 @@ function wireProjects(s: State) {
           if (s.status !== "running") await invoke("set_document_root", {path: project.root});
           await invoke("explore_project", {path, terminal: false});
         } else if (action === "check") {
-          const result = await invoke<{output: string; success: boolean}>("check_project", {path});
+          const result = await invoke<{output: string; success: boolean}>("check_project", {path, executable: binaryInfo?.path || settingsState.executable});
           showNotice(result.success ? `Check correcto: ${result.output.trim()}` : result.output.trim(), !result.success);
         } else if (action === "run") {
-          const result = await invoke<{output: string; success: boolean; exit_code: number | null; duration_ms: number}>("run_project", {path});
+          const result = await invoke<{output: string; success: boolean; exit_code: number | null; duration_ms: number}>("run_project", {path, executable: binaryInfo?.path || settingsState.executable});
           showNotice(`[RUN] ${result.success ? "OK" : "FAILED"} · exit ${result.exit_code ?? "signal"} · ${result.duration_ms} ms\n${result.output}`, !result.success);
         } else if (action !== "add") {
           await invoke("explore_project", {path, terminal: action === "terminal"});
@@ -151,9 +151,9 @@ const templateData: Record<string, { description: string; structure: string }> =
   "Hello World": { description: "Ejemplo básico inicial", structure: "mi-proyecto/\n├── public/\n│   └── index.ani\n└── README.md" },
   "Sitio web": { description: "Página web con servidor estático", structure: "mi-proyecto/\n├── public/\n│   └── index.ani\n├── assets/\n└── anilang.toml" },
   "API HTTP": { description: "Servicios y endpoints REST", structure: "mi-proyecto/\n├── src/\n│   └── routes.ani\n├── public/\n└── anilang.toml" },
-  "Ejemplo con arrays": { description: "Uso de arrays y colecciones", structure: "mi-proyecto/\n├── examples/\n│   └── arrays.php\n└── README.md" },
-  "Ejemplo con funciones": { description: "Llamadas y modularidad", structure: "mi-proyecto/\n├── src/\n│   └── functions.php\n└── README.md" },
-  "Ejemplo con clases": { description: "Programación orientada a objetos", structure: "mi-proyecto/\n├── src/\n│   └── classes.php\n└── README.md" },
+  "Ejemplo con arrays": { description: "Uso de arrays y colecciones", structure: "mi-proyecto/\n├── examples/\n│   └── arrays.ani\n└── README.md" },
+  "Ejemplo con funciones": { description: "Llamadas y modularidad", structure: "mi-proyecto/\n├── src/\n│   └── functions.ani\n└── README.md" },
+  "Ejemplo con clases": { description: "Programación orientada a objetos", structure: "mi-proyecto/\n├── src/\n│   └── classes.ani\n└── README.md" },
   "Estructura recomendada": { description: "Arquitectura estándar recomendada", structure: "mi-proyecto/\n├── public/\n│   └── index.ani\n├── src/\n├── examples/\n├── anilang.toml\n└── README.md" },
 };
 function templates() {
@@ -255,7 +255,7 @@ async function populateRealExamples() {
     const existing = new Set(Array.from(categories.querySelectorAll<HTMLButtonElement>(".category")).map((button) => button.dataset.file));
     for (const file of files) {
       if (existing.has(file)) continue;
-      const label = file.replace(/\.php$/, "").replace(/[-_]/g, " ");
+      const label = file.replace(/\.(php|ani)$/, "").replace(/[-_]/g, " ");
       const button = document.createElement("button");
       button.className = "category real-example";
       button.dataset.category = label;
@@ -286,6 +286,18 @@ async function selectRealExample(button: HTMLButtonElement, file: string, label:
 }
 function wire(s: State) {
   wireProjects(s);
+  const settingsRows = document.querySelectorAll<HTMLElement>(".settings-view .settings-grid section:nth-child(2) .setting-row");
+  const executableInput = settingsRows[0]?.querySelector<HTMLInputElement>("input");
+  const projectDirectoryInput = settingsRows[1]?.querySelector<HTMLInputElement>("input");
+  if (executableInput) executableInput.value = settingsState.executable;
+  settingsRows[0]?.querySelector<HTMLButtonElement>("button")?.addEventListener("click", async () => {
+    try { const selected = await invoke<string | null>("select_file"); if (selected && executableInput) executableInput.value = selected; }
+    catch (error) { showError(error); }
+  });
+  settingsRows[1]?.querySelector<HTMLButtonElement>("button")?.addEventListener("click", async () => {
+    try { const selected = await invoke<string | null>("select_folder"); if (selected && projectDirectoryInput) projectDirectoryInput.value = selected; }
+    catch (error) { showError(error); }
+  });
   const rootField = document.querySelector<HTMLInputElement>("#document-root");
   if (rootField) rootField.value = s.document_root;
   document.querySelectorAll<HTMLButtonElement>("[data-tab]").forEach(
@@ -330,7 +342,8 @@ function wire(s: State) {
     if (executable) {
       try { await invoke("set_executable", { path: executable }); } catch (error) { showError(error); return; }
     }
-    settingsState = { theme: (document.querySelector<HTMLSelectElement>("#setting-theme")?.value || "system") as DesktopSettings["theme"], port, logLevel: document.querySelector<HTMLSelectElement>("#setting-level")?.value || "INFO", retention: document.querySelector<HTMLSelectElement>("#setting-retention")?.value || "30 días" };
+    settingsState = { theme: (document.querySelector<HTMLSelectElement>("#setting-theme")?.value || "system") as DesktopSettings["theme"], port, logLevel: document.querySelector<HTMLSelectElement>("#setting-level")?.value || "INFO", retention: document.querySelector<HTMLSelectElement>("#setting-retention")?.value || "30 días", executable: executable || settingsState.executable };
+    if (projectDirectoryInput?.value.trim()) localStorage.setItem("anilang-project-directory", projectDirectoryInput.value.trim());
     saveSettings(settingsState);
     tab = "dashboard";
     render(s);

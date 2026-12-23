@@ -46,8 +46,8 @@ test_examples() {
       printf '  run failed: %s\n' "$file" >&2
       failed=$((failed + 1))
     fi
-  done < <(find examples -maxdepth 1 -type f -name '*.php' -print0 | sort -z)
-  printf 'Checked %d PHP examples\n' "$total"
+  done < <(find examples -maxdepth 1 -type f \( -name '*.php' -o -name '*.ani' \) -print0 | sort -z)
+  printf 'Checked %d Anilang examples (.ani/.php)\n' "$total"
   (( failed == 0 ))
 }
 
@@ -56,6 +56,8 @@ test_cli_smoke() {
   "$BIN" check examples/objects.php
   "$BIN" compile examples/objects.php
   "$BIN" run examples/objects.php | grep -q 'Hello Ada'
+  "$BIN" check examples/hello.ani
+  "$BIN" run examples/hello.ani | grep -q 'Hello from native Anilang!'
 }
 
 test_package() {
@@ -66,7 +68,7 @@ test_package() {
   lock="$tmp/anilang.lock"
   artifact="$tmp/artifact.bin"
   printf '%s\n' \
-    'name=vendor/suite-test' 'version=0.1.0' 'entry=src/main.anil' \
+    'name=vendor/suite-test' 'version=0.1.0' 'entry=src/main.ani' \
     'dependencies=' >"$manifest"
   : >"$lock"
   printf 'suite artifact\n' >"$artifact"

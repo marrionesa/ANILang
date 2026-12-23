@@ -208,7 +208,10 @@ pub fn execute_request(
     }
     let (path, query) = request.path.split_once('?').unwrap_or((&request.path, ""));
     let resolved = config.resolve_path(path)?;
-    if resolved.extension().and_then(|value| value.to_str()) != Some("php") {
+    if !matches!(
+        resolved.extension().and_then(|value| value.to_str()),
+        Some("php") | Some("ani")
+    ) {
         let body = fs::read(&resolved).map_err(|error| error.to_string())?;
         let length = body.len();
         return Ok(HttpResponse {
@@ -503,7 +506,7 @@ impl ServerConfig {
     pub fn new(document_root: impl Into<PathBuf>) -> Self {
         Self {
             document_root: document_root.into(),
-            index_script: "index.php".into(),
+            index_script: "index.ani".into(),
             max_request_body: None,
             runtime: RuntimeConfig::default(),
             session_store: Arc::new(Mutex::new(SessionStore::default())),
@@ -518,8 +521,11 @@ impl ServerConfig {
 
     pub fn resolve_script(&self, request_path: &str) -> Result<PathBuf, String> {
         let path = self.resolve_path(request_path)?;
-        if path.extension().and_then(|value| value.to_str()) != Some("php") {
-            return Err("resolved request is not a PHP script".into());
+        if !matches!(
+            path.extension().and_then(|value| value.to_str()),
+            Some("php") | Some("ani")
+        ) {
+            return Err("resolved request is not an ANILang script".into());
         }
         Ok(path)
     }
@@ -533,9 +539,18 @@ impl ServerConfig {
         let mut candidate = root.join(relative);
         if candidate.is_dir() {
             let php_index = candidate.join(&self.index_script);
+            let legacy_index = candidate.join("index.php");
+            let public_index = candidate.join("public").join("index.ani");
+            let public_legacy_index = candidate.join("public").join("index.php");
             let html_index = candidate.join("index.html");
             candidate = if php_index.is_file() {
                 php_index
+            } else if legacy_index.is_file() {
+                legacy_index
+            } else if public_index.is_file() {
+                public_index
+            } else if public_legacy_index.is_file() {
+                public_legacy_index
             } else {
                 html_index
             };
@@ -605,6 +620,62 @@ mod tests {
         assert!(config.resolve_script("/").unwrap().ends_with("index.php"));
         assert!(config.resolve_script("/../../etc/passwd").is_err());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn project_root_resolves_public_php_as_legacy_fallback() {
+        let root = std::env::temp_dir().join(format!("anilang-public-php-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("public")).unwrap();
+        std::fs::write(root.join("public/index.php"), "<?php echo 'legacy';").unwrap();
+        let config = ServerConfig::new(&root);
+        assert!(
+            config
+                .resolve_script("/")
+                .unwrap()
+                .ends_with("public/index.php")
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ani_index_is_executed_as_anilang_source() {
+        let root = std::env::temp_dir().join(format!("anilang-ani-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::write(root.join("index.ani"), "echo \"ani-ok\";").unwrap();
+        std::fs::write(root.join("assets/app.css"), "body { color: #5361b6; }\n").unwrap();
+        let response = execute_request(
+            &ServerConfig::new(&root),
+            HttpRequest {
+                method: HttpMethod::Get,
+                path: "/".into(),
+                body: Vec::new(),
+                cookies: Vec::new(),
+                content_type: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, b"ani-ok");
+
+        let asset = execute_request(
+            &ServerConfig::new(&root),
+            HttpRequest {
+                method: HttpMethod::Get,
+                path: "/assets/app.css".into(),
+                body: Vec::new(),
+                cookies: Vec::new(),
+                content_type: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(asset.status, 200);
+        assert_eq!(asset.body, b"body { color: #5361b6; }\n");
+        assert!(
+            asset.headers.iter().any(|(name, value)| {
+                name == "content-type" && value == "text/css; charset=utf-8"
+            })
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
