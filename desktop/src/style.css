@@ -160,3 +160,16 @@ html[data-theme="dark"] .status-pill.offline{background:#3a292c;color:#ffb6b6;bo
 .ui-error button { float: right; border: 0; background: transparent; color: inherit; cursor: pointer; }
 .ui-error.success { border-color:#4b9b68; background:#edf9f0; color:#24613a; }
 .projects-view .ico.check::before { content:"✓"; position:absolute; inset:0; color:#2e8b57; font-weight:700; font-size:13px; line-height:14px; text-align:center; }
+
+/* Accessible compact control states. */
+button,input,select{font:inherit}
+button:focus-visible,input:focus-visible,select:focus-visible{
+  outline:2px solid var(--brand-lavender,#7f86c8);
+  outline-offset:2px;
+}
+button:disabled{cursor:not-allowed}
+.panel button:disabled,.filters button:disabled{
+  color:#66717c;
+  border-color:#c4ccd4;
+}
+.status-pill{font-weight:600}
