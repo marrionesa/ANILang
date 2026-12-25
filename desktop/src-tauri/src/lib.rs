@@ -72,6 +72,22 @@ fn server_logs(state: tauri::State<'_, AppState>, clear: bool) -> Vec<anilang_de
 }
 
 #[tauri::command]
+fn latest_server_diagnostic(state: tauri::State<'_, AppState>) -> Option<Diagnostic> {
+    state
+        .0
+        .lock()
+        .expect("desktop state lock")
+        .latest_diagnostic()
+        .map(|diagnostic| Diagnostic {
+            file: diagnostic.file,
+            line: diagnostic.line,
+            column: diagnostic.column,
+            message: diagnostic.message,
+            stack: diagnostic.stack,
+        })
+}
+
+#[tauri::command]
 fn runtime_state(state: tauri::State<'_, AppState>) -> RuntimeState {
     let mut controller = state.0.lock().expect("desktop state lock");
     let status = match controller.status() {
@@ -563,6 +579,7 @@ pub fn run() {
             projects::create_project,
             runtime_state,
             server_logs,
+            latest_server_diagnostic,
             start_server,
             stop_server,
             open_server_url,

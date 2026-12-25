@@ -26,6 +26,90 @@ pub struct ProcessMetrics {
     pub cpu_percent: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerDiagnostic {
+    pub file: Option<String>,
+    pub line: Option<u32>,
+    pub column: Option<u32>,
+    pub message: String,
+    pub stack: Vec<String>,
+}
+
+fn parse_location(text: &str) -> (Option<String>, Option<u32>, Option<u32>) {
+    let mut numbers = text
+        .rsplit(':')
+        .filter_map(|part| part.trim().parse::<u32>().ok());
+    let column = numbers.next();
+    let line = numbers.next();
+    let file = line.and_then(|_| {
+        text.rsplit_once(':').and_then(|(prefix, _)| {
+            prefix
+                .rsplit_once(':')
+                .map(|(file, _)| file.trim().to_string())
+        })
+    });
+    (file.filter(|value| !value.is_empty()), line, column)
+}
+
+fn first_number(text: &str) -> Option<u32> {
+    text.split(|character: char| !character.is_ascii_digit())
+        .find(|part| !part.is_empty())
+        .and_then(|part| part.parse().ok())
+}
+
+fn parse_server_diagnostic(events: &[LogEntry]) -> Option<ServerDiagnostic> {
+    let start = events.iter().rposition(|(_, _, message)| {
+        let lower = message.to_ascii_lowercase();
+        lower.contains("error") || lower.contains("fatal") || lower.contains("panic")
+    })?;
+    let mut diagnostic = ServerDiagnostic {
+        file: None,
+        line: None,
+        column: None,
+        message: events[start].2.clone(),
+        stack: Vec::new(),
+    };
+    let mut in_stack = false;
+    for (_, _, raw) in events.iter().skip(start) {
+        let line = raw.trim();
+        let lower = line.to_ascii_lowercase();
+        if lower.contains("stack trace") || lower.contains("traceback") {
+            in_stack = true;
+            continue;
+        }
+        if let Some((_, value)) = line
+            .split_once("Archivo:")
+            .or_else(|| line.split_once("File:"))
+        {
+            diagnostic.file = Some(value.trim().to_string());
+        }
+        if let Some((_, value)) = line
+            .split_once("Línea:")
+            .or_else(|| line.split_once("Line:"))
+        {
+            diagnostic.line = first_number(value);
+        }
+        if let Some((_, value)) = line
+            .split_once("Columna:")
+            .or_else(|| line.split_once("Column:"))
+        {
+            diagnostic.column = first_number(value);
+        }
+        if (diagnostic.file.is_none() || diagnostic.line.is_none())
+            && (line.contains(':') && line.split(':').count() >= 3)
+        {
+            let (file, line_no, column) = parse_location(line);
+            diagnostic.file = diagnostic.file.or(file);
+            diagnostic.line = diagnostic.line.or(line_no);
+            diagnostic.column = diagnostic.column.or(column);
+        }
+        if in_stack && !line.is_empty() {
+            diagnostic.stack.push(line.to_string());
+        }
+    }
+    Some(diagnostic)
+}
+
 fn push_log(logs: &Logs, source: &'static str, message: impl Into<String>) {
     let time = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -57,6 +141,15 @@ fn capture(stream: impl Read, source: &'static str, logs: Logs) {
         }
         push_log(&logs, source, line);
     }
+}
+
+fn is_http_access_log(message: &str) -> bool {
+    message.split_whitespace().any(|token| {
+        matches!(
+            token.trim_matches(['[', ']']),
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+        )
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -254,19 +347,20 @@ impl ServerController {
         queue.iter().cloned().collect()
     }
 
+    pub fn latest_diagnostic(&self) -> Option<ServerDiagnostic> {
+        parse_server_diagnostic(&self.logs(false))
+    }
+
     pub fn metrics(&mut self) -> ProcessMetrics {
-        let requests = self
-            .logs(false)
-            .iter()
-            .filter(|(_, _, message)| {
-                message.contains("HTTP")
-                    || message.starts_with("GET ")
-                    || message.starts_with("POST ")
-                    || message.starts_with("PUT ")
-                    || message.starts_with("DELETE ")
-                    || message.starts_with("PATCH ")
-            })
-            .count() as u64;
+        let running = self.status() == ServerStatus::Running;
+        let requests = if running {
+            self.logs(false)
+                .iter()
+                .filter(|(_, _, message)| is_http_access_log(message))
+                .count() as u64
+        } else {
+            0
+        };
         let (memory_bytes, cpu_percent) = self
             .child
             .as_ref()
@@ -439,6 +533,40 @@ mod tests {
     }
 
     #[test]
+    fn config_validation_rejects_empty_host_root_and_zero_port() {
+        let cases = [
+            (
+                ServerConfig {
+                    host: String::new(),
+                    ..Default::default()
+                },
+                "host cannot be empty",
+            ),
+            (
+                ServerConfig {
+                    port: 0,
+                    ..Default::default()
+                },
+                "port must be non-zero",
+            ),
+            (
+                ServerConfig {
+                    document_root: PathBuf::new(),
+                    ..Default::default()
+                },
+                "document root cannot be empty",
+            ),
+        ];
+
+        for (config, message) in cases {
+            assert!(matches!(
+                config.validate(),
+                Err(DesktopError::InvalidConfig(actual)) if actual == message
+            ));
+        }
+    }
+
+    #[test]
     fn missing_binary_is_reported_without_panicking() {
         let config = ServerConfig {
             executable: PathBuf::from("anilang-desktop-binary-that-does-not-exist"),
@@ -593,8 +721,33 @@ mod tests {
         push_log(&controller.logs, "stderr", "warning: slow request");
 
         let metrics = controller.metrics();
-        assert_eq!(metrics.requests, 2);
+        assert_eq!(metrics.requests, 0);
         assert_eq!(metrics.memory_bytes, None);
         assert_eq!(metrics.cpu_percent, None);
+    }
+
+    #[test]
+    fn http_access_log_parser_accepts_methods_without_counting_runtime_messages() {
+        assert!(is_http_access_log("GET /index.php - 200 OK"));
+        assert!(is_http_access_log("[HTTP] POST /api/status - 200 OK"));
+        assert!(is_http_access_log("HEAD /favicon.ico - 304 Not Modified"));
+        assert!(!is_http_access_log("server listening for HTTP requests"));
+        assert!(!is_http_access_log("warning: slow request"));
+    }
+
+    #[test]
+    fn server_diagnostic_extracts_location_and_stack() {
+        let events = vec![
+            (1, "stderr", "[ERROR] Runtime error".into()),
+            (2, "stderr", "Archivo: website/pages/index.ani".into()),
+            (3, "stderr", "Línea: 42, Columna: 18".into()),
+            (4, "stderr", "Stack trace:".into()),
+            (5, "stderr", "at main()".into()),
+        ];
+        let diagnostic = parse_server_diagnostic(&events).expect("diagnostic");
+        assert_eq!(diagnostic.file.as_deref(), Some("website/pages/index.ani"));
+        assert_eq!(diagnostic.line, Some(42));
+        assert_eq!(diagnostic.column, Some(18));
+        assert_eq!(diagnostic.stack, vec!["at main()"]);
     }
 }

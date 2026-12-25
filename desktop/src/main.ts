@@ -178,7 +178,7 @@ function examples() {
 }
 const levels = ["Todos", "Info", "Warning", "Error", "HTTP"];
 function logs() {
-  return `<section class="view-card logs-view"><div class="view-heading"><h2>Consola del servidor</h2><select id="origin" aria-label="Origen"><option value="">Ambos canales</option><option>stdout</option><option>stderr</option></select><input id="log-search" placeholder="Buscar logs..."></div><div class="filters">${levels.map(level => `<button data-level="${level}">${level}</button>`).join("")}<button id="clear-logs">Limpiar</button><button id="auto">Auto-scroll</button><button id="copy-log">Copiar</button><button id="export-log">Exportar</button></div><pre id="log-output" class="console large"></pre></section>`;
+  return `<section class="view-card logs-view"><div class="view-heading"><h2>Consola del servidor</h2><select id="origin" aria-label="Origen"><option value="">Ambos canales</option><option>stdout</option><option>stderr</option></select><input id="log-search" placeholder="Buscar logs..."></div><div class="filters">${levels.map(level => `<button data-level="${level}">${level}</button>`).join("")}<button id="clear-logs">Limpiar</button><button id="auto">Auto-scroll</button><button id="copy-log">Copiar</button><button id="export-log">Exportar</button></div><div id="server-diagnostic" class="server-diagnostic" hidden></div><pre id="log-output" class="console large"></pre></section>`;
 }
 
 let generation = 0;
@@ -209,6 +209,13 @@ async function updateLogs(clear = false) {
     button.classList.toggle("selected",name === selected);
   });
   const content = lines.join("\n");
+  const diagnostic = await invoke<Diagnostic | null>("latest_server_diagnostic");
+  const diagnosticPanel = document.querySelector<HTMLElement>("#server-diagnostic");
+  if (diagnosticPanel) {
+    const location = diagnostic?.file ? `${diagnostic.file}${diagnostic.line ? `:${diagnostic.line}` : ""}${diagnostic.column ? `:${diagnostic.column}` : ""}` : "Servidor";
+    diagnosticPanel.hidden = !diagnostic;
+    diagnosticPanel.textContent = diagnostic ? `[DIAGNÓSTICO] ${location}\n${diagnostic.message}${diagnostic.stack.length ? `\n${diagnostic.stack.join("\n")}` : ""}` : "";
+  }
   if (output.textContent !== content) {
     output.textContent = content;
     if (output.dataset.paused !== "yes") output.scrollTop = output.scrollHeight;
